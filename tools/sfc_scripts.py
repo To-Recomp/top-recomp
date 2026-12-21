@@ -49,6 +49,8 @@ def lcg_script(seed, frames, first=1, allow_start=True):
 
 
 def main():
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
+        sys.exit("usage: sfc_scripts.py OUTPUT_DIR")
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     newgame = [(850 + 40 * i, "START") for i in range(10)]
