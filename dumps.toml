@@ -74,7 +74,7 @@ id = "psp-jp-fve"
 platform = "playstation-portable"
 region = "Japan"
 title = "Tales of Phantasia: Full Voice Edition"
-status = "planned"
+status = "alpha"
 cpu = "Allegrex"
 
 [[release.dump]]

@@ -1,0 +1,11 @@
+# Per-release facts of the PSP release, measured on the owner's disc with ps2-analyze psp (ps2recomp, branch feat/psp-top). Nothing here is copied from game data.
+format = 1
+
+[[release]]
+id = "psp-jp-fve"
+module = "PSP_GAME/SYSDIR/BOOT.BIN"      # plain relocatable PRX; EBOOT.BIN is ~PSP encrypted and never read
+base = 0x08804000
+text_size = 0x141b68
+module_start = 0x08804000
+module_stop = 0x0880432c
+imports = 174
