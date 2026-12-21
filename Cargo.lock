@@ -1790,6 +1790,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "snes"
+version = "0.1.0"
+dependencies = [
+ "snes-cpu",
+ "snes-ppu",
+ "snes-spc",
+]
+
+[[package]]
+name = "snes-cpu"
+version = "0.1.0"
+
+[[package]]
+name = "snes-frontend"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "png",
+ "snes",
+ "softbuffer",
+ "winit",
+]
+
+[[package]]
+name = "snes-lift"
+version = "0.1.0"
+dependencies = [
+ "snes",
+]
+
+[[package]]
+name = "snes-ppu"
+version = "0.1.0"
+
+[[package]]
+name = "snes-spc"
+version = "0.1.0"
+
+[[package]]
 name = "softbuffer"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1975,6 +2014,15 @@ dependencies = [
  "nds",
  "nds-frontend",
  "nds-lift",
+]
+
+[[package]]
+name = "top-sfc"
+version = "0.1.0"
+dependencies = [
+ "snes",
+ "snes-frontend",
+ "snes-lift",
 ]
 
 [[package]]

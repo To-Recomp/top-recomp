@@ -19,7 +19,7 @@ ELF32 little-endian, `e_machine` 8 (MIPS), `e_type` `0xffa0` (PSP PRX), flags `0
 ## Order of work
 
 1. **GBA** (`gba-eu`): the smallest and best-documented hardware; no copy protection or coprocessor. Needs: ARM/Thumb discovery with interworking, BIOS HLE (SWI), the PPU, DMA, timers, four sound channels plus Direct Sound. Reference: mGBA.
-2. **SFC** (`sfc-jp`): no coprocessor, so no S-DD1/SA-1 to port; the game's own compression runs as ordinary 65816. Needs the 65816 front end with M/X-flag width tracking (the hard part of static 65816 recompilation), SPC700+DSP audio (run the SPC700 program as is) and the PPU. Reference: bsnes/Mesen2.
+2. **SFC** (`sfc-jp`): no coprocessor, so no S-DD1/SA-1 to port; the game's own compression runs as ordinary 65816. Needs the 65816 front end with M/X-flag width tracking (the hard part of static 65816 recompilation), SPC700+DSP audio (run the SPC700 program as is) and the PPU. References: hardware documentation (nesdev wiki, Fullsnes), never emulator or `snesrecomp` source (clean room, `CONTEXT.md`).
 3. **PS1** (`ps1-jp`): the R3000A shares its decoder with `ps2recomp`. Needs overlay/executable loading from the disc (`SLPS_017.70` plus game overlays), GTE, GPU, SPU, CD-ROM and XA/CDDA streaming, memory card. Reference: DuckStation.
 4. **PSP** (`psp-jp-fve`): Allegrex (MIPS32 + VFPU), PRX relocation, `sce*` NID HLE (display, ctrl, audio, io, utility), GE command lists on the host GPU. Reference: PPSSPP. `psp-jp-ndx` follows once the Full Voice Edition boots, since both use the same SDK.
 
@@ -28,4 +28,5 @@ Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked h
 ## State
 
 - `gba-eu`: engine written and the game boots and plays from the language screen through the opening battle on the interpreter and on lifted code, see `docs/gba.md`.
+- `sfc-jp`: engine written (`snes-core`) and the game boots and plays from the intro through the title, name entry and the opening battle, and Sound Mode, interpreted and lifted, see `docs/sfc.md`.
 - Other releases: identification only. No front end, no runtime, no `prepare` step.

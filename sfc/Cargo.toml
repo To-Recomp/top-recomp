@@ -1,0 +1,17 @@
+[package]
+name = "top-sfc"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+license = "GPL-3.0-only"
+
+[dependencies]
+snes = { path = "../../../snes-core/crates/snes" }
+snes-frontend = { path = "../../../snes-core/crates/snes-frontend" }
+
+[build-dependencies]
+snes-lift = { path = "../../../snes-core/crates/snes-lift" }
+
+[profile.release]
+opt-level = 3
+debug = 1

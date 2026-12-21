@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Input scripts for `top-sfc --script` / `--coverage` used to harvest seeds and to verify the SFC recompilation.
+
+usage: sfc_scripts.py OUT_DIR
+
+Writes (one `frame keys_hex` per line, a mask holds until the next line):
+  newgame.txt   title -> name entry (random name) -> opening battle, then A taps (8000 frames)
+  sound.txt     title -> Sound Mode (Down, Down, Start), a few songs, then random buttons without Start (6500 frames)
+  title.txt     no input: intro, title, attract demo (3000 frames)
+  random-<seed>.txt   seeded LCG button masks every 20 frames (any button, Start included)
+Press = 4 frames. Nothing here depends on the ROM.
+"""
+import os
+import sys
+
+KEY = dict(A=0x80, B=0x8000, X=0x40, Y=0x4000, START=0x1000, SEL=0x2000, UP=0x800, DOWN=0x400,
+           LEFT=0x200, RIGHT=0x100, L=0x20, R=0x10)
+
+
+def taps(events):
+    """[(frame, KEY name)] -> script text (each press held 4 frames)."""
+    ev = {}
+    for f, k in events:
+        ev[f] = ev.get(f, 0) | KEY[k]
+        ev.setdefault(f + 4, 0)
+    return "".join(f"{f} {m:x}\n" for f, m in sorted(ev.items()))
+
+
+def lcg_script(seed, frames, first=1, allow_start=True):
+    buttons = [0x8000, 0x4000, 0x1000, 0x0800, 0x0400, 0x0200, 0x0100, 0x0080, 0x0040, 0x0020, 0x0010]
+    if not allow_start:
+        buttons.remove(0x1000)
+    state = seed & 0xFFFFFFFF
+
+    def nxt():
+        nonlocal state
+        state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+        return state >> 8
+
+    out = []
+    for f in range(first, frames, 20):
+        mask = 0
+        if nxt() % 4:
+            mask |= buttons[nxt() % len(buttons)]
+            if nxt() % 3 == 0:
+                mask |= buttons[nxt() % len(buttons)]
+        out.append(f"{f} {mask:x}\n")
+    return "".join(out)
+
+
+def main():
+    out = sys.argv[1]
+    os.makedirs(out, exist_ok=True)
+    newgame = [(850 + 40 * i, "START") for i in range(10)]
+    newgame += [(1300, "RIGHT"), (1330, "A"), (1380, "LEFT"), (1400, "A"), (1440, "A"), (1480, "A")]
+    newgame += [(f, "A") for f in range(1520, 2571, 30)]
+    sound = [(f, "START") for f in (850, 890, 930, 970, 1010)] + [(1100, "DOWN"), (1140, "DOWN"), (1180, "START")]
+    prefix = taps(sound)
+    with open(os.path.join(out, "newgame.txt"), "w") as f:
+        f.write(taps(newgame))
+    with open(os.path.join(out, "sound.txt"), "w") as f:
+        f.write(prefix + lcg_script(777, 6000, 1250, allow_start=False))
+    with open(os.path.join(out, "title.txt"), "w") as f:
+        f.write("0 0\n")
+    for seed in (7919, 15838, 23757, 31676, 987654321):
+        with open(os.path.join(out, f"random-{seed}.txt"), "w") as f:
+            f.write(lcg_script(seed, 20000))
+
+
+if __name__ == "__main__":
+    main()
