@@ -15,5 +15,5 @@ ADR 0001 planned a new ARM front end. `nds-core` (the owner's DS engine for the 
 
 ## Consequences
 
-- The GBA engine cannot move out of `nds-core` while it depends on `nds::cpu`. `top-recomp` depends on it by relative path (`../../../nds-core`); that breaks for anyone without that sibling checkout and the repository cannot build in CI until `nds-core` is published (decision for the owner: move it to the To-Recomp organization).
+- The GBA engine lives in `To-Recomp/nds-core` (moved from the owner's account), branch `gba`. `top-recomp` still depends on it by relative path (`../../../nds-core`), so building needs that sibling checkout. CI needs either a checkout step for `nds-core` (private repo, token) or a git dependency once the branch is merged.
 - Other GBA games reuse everything; per-game facts stay in the game repository.
