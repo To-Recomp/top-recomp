@@ -1,0 +1,23 @@
+# Per-release facts of the PlayStation releases, measured on the owner's discs with ps2-analyze and the game itself (ps2recomp, branch
+# feat/ps1-front-end). Nothing here is copied from game data. The code generator reads config/<release>.cfg (ps1-gen --config).
+
+format = 1
+
+[[release]]
+id = "ps1-jp"
+executables = ["SLPS_017.70"]                 # SLPS-01770 and the Best SLPS-91210: one image
+text = 0x80010000
+text_size = 0x7c800
+entry = 0x80020354
+overlay_files = []                             # no code file on the disc: the code that is not in the executable is inside DAT/DATA.BIN
+interpreted_ranges = [                         # code the game puts in RAM at run time; it runs in the ps1rt interpreter
+  [0x80002000, 0x80004000],                    # low RAM, written during start-up
+  [0x8008e000, 0x800b8000],                    # loaded once at start-up, unchanged afterwards
+  [0x800e6000, 0x80134000],                    # replaced while the game runs (several images share it)
+]
+
+[[release]]
+id = "ps1-jp-en-az"                            # Absolute Zero v1: a patched copy of ps1-jp; its executable is NOT the retail one
+executables = ["SLPS_017.70"]
+text = 0x80010000
+text_size = 0x7c800

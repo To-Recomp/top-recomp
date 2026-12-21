@@ -10,7 +10,7 @@ Inventory of the owner's library (`/mnt/library/games/Tales of/Phantasia/`), che
 | `psp-jp-fve` | `.iso`, 507 183 104 B | Redump 33038 | Allegrex | `PSP_GAME/SYSDIR/BOOT.BIN`: **plain relocatable PRX** (see below); `EBOOT.BIN` is `~PSP` encrypted |
 | `psp-jp-ndx` | five images | Redump 80516 for the retail one; the others unverified | Allegrex | different game (Narikiri Dungeon X); retail `EBOOT.BIN` `~PSP`, `BOOT.BIN` zero-filled; the prototype `v0.04` and the two fan translations (`T+Eng v1.1`, `English v1.2`, both 337 MiB, built from the v1.01 disc) carry a plain ELF `EBOOT.BIN`; the `(PSP) (PSN)` image is encrypted like the retail disc |
 
-The PS1 English translation (Absolute Zero v1, `b0ededcf...`) is a patched Redump 151 image and belongs to `ps1-jp`.
+The PS1 English translation (Absolute Zero v1, `b0ededcf...`) is a patched Redump 151 image and belongs to `ps1-jp`, but its `SLPS_017.70` is not the retail executable (73 085 bytes differ), so it needs its own generated code (`docs/ps1.md`).
 
 ## PSP Full Voice Edition: `BOOT.BIN`
 
@@ -20,7 +20,7 @@ ELF32 little-endian, `e_machine` 8 (MIPS), `e_type` `0xffa0` (PSP PRX), flags `0
 
 1. **GBA** (`gba-eu`): the smallest and best-documented hardware; no copy protection or coprocessor. Needs: ARM/Thumb discovery with interworking, BIOS HLE (SWI), the PPU, DMA, timers, four sound channels plus Direct Sound. Reference: mGBA.
 2. **SFC** (`sfc-jp`): no coprocessor, so no S-DD1/SA-1 to port; the game's own compression runs as ordinary 65816. Needs the 65816 front end with M/X-flag width tracking (the hard part of static 65816 recompilation), SPC700+DSP audio (run the SPC700 program as is) and the PPU. References: hardware documentation (nesdev wiki, Fullsnes), never emulator or `snesrecomp` source (clean room, `CONTEXT.md`).
-3. **PS1** (`ps1-jp`): the R3000A shares its decoder with `ps2recomp`. Needs overlay/executable loading from the disc (`SLPS_017.70` plus game overlays), GTE, GPU, SPU, CD-ROM and XA/CDDA streaming, memory card. Reference: DuckStation.
+3. **PS1** (`ps1-jp`): the R3000A shares its decoder with `ps2recomp`. Reuses the PS1 front end and runtime of `ps2recomp` (ADR 0004). The code the executable does not hold lives in compressed entries of `DAT/DATA.BIN`, not in overlay files. Reference: hardware documentation (psx-spx).
 4. **PSP** (`psp-jp-fve`): Allegrex (MIPS32 + VFPU), PRX relocation, `sce*` NID HLE (display, ctrl, audio, io, utility), GE command lists on the host GPU. Reference: PPSSPP. `psp-jp-ndx` follows once the Full Voice Edition boots, since both use the same SDK.
 
 Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked here only so it is identified, never mistaken for Phantasia.
@@ -29,4 +29,5 @@ Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked h
 
 - `gba-eu`: engine written and the game boots and plays from the language screen through the opening battle on the interpreter and on lifted code, see `docs/gba.md`.
 - `sfc-jp`: engine written (`snes-core`) and the game boots and plays from the intro through the title, name entry and the opening battle, and Sound Mode, interpreted and lifted, see `docs/sfc.md`.
+- `ps1-jp`: generated from `SLPS_017.70` and run on `ps1rt`; the game plays from the Namco logo through the opening movie, title, name entry, the opening battle and the prologue to the first walkable map, generated and interpreted, see `docs/ps1.md`. The English patch does not boot yet.
 - Other releases: identification only. No front end, no runtime, no `prepare` step.

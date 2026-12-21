@@ -4,7 +4,7 @@ to-recomp/top-recomp
 
 Static recompilation of Tales of Phantasia (Super Famicom 1995, PlayStation 1998, Game Boy Advance 2003, PlayStation Portable 2006). One repository, four CPU targets: 65816, R3000A, ARM7TDMI and Allegrex. The game is prepared once from your own dump, then runs without it. Known dumps and their status: `dumps.toml`. Per-platform findings and the order of work: `docs/platforms.md`. Decisions: `docs/adr/`.
 
-Status: M0. GBA (Europe) boots and plays on the new GBA engine, interpreted and lifted (`docs/gba.md`). SFC (Japan) boots and plays on `snes-core` from the title through name entry and the opening battle, plus Sound Mode, interpreted and lifted (`docs/sfc.md`). PS1 and PSP: analysis only.
+Status: M0. GBA (Europe) boots and plays on the new GBA engine, interpreted and lifted (`docs/gba.md`). SFC (Japan) boots and plays on `snes-core` from the title through name entry and the opening battle, plus Sound Mode, interpreted and lifted (`docs/sfc.md`). PS1 (Japan) runs on the `ps1rt` runtime of `ps2recomp` from the logo through the opening movie, name entry and the opening battle to the first walkable map (`docs/ps1.md`). PSP: analysis only.
 
 ## Tools
 
