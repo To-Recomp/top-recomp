@@ -1,0 +1,30 @@
+# Platforms and findings
+
+Inventory of the owner's library (`/mnt/library/games/Tales of/Phantasia/`), checked with `tools/dump_identify.py`. Hashes: `dumps.toml`.
+
+| Release | Input | Verified against | CPU | Executable on disc |
+| --- | --- | --- | --- | --- |
+| `sfc-jp` | `.sfc`, 6 MiB, no copier header | No-Intro (SHA-1 matches the `nointro.txt` next to it) | 65816 | the ROM; header at `0xffc0`, title `TALES OF PHANTASIA`, map mode `0x35` (ExHiROM), chipset `0x02` (ROM+RAM+battery, no coprocessor), 8 KiB SRAM, checksum valid |
+| `ps1-jp` | `.cue` + `.bin`, Mode 2/2352, 612 778 320 B | Redump 151 | R3000A | `SLPS_017.70`, `PS-X EXE`, volume `TALESOFPHANTASIA`; same image for SLPS-01770 and the Best SLPS-91210 |
+| `gba-eu` | `.gba`, 16 MiB | No-Intro | ARM7TDMI | the ROM; serial `AN8P`, header checksum valid, five languages. JP and US GBA releases are not in the library |
+| `psp-jp-fve` | `.iso`, 507 183 104 B | Redump 33038 | Allegrex | `PSP_GAME/SYSDIR/BOOT.BIN`: **plain relocatable PRX** (see below); `EBOOT.BIN` is `~PSP` encrypted |
+| `psp-jp-ndx` | five images | Redump 80516 for the retail one; the others unverified | Allegrex | different game (Narikiri Dungeon X); retail `EBOOT.BIN` `~PSP`, `BOOT.BIN` zero-filled; the prototype `v0.04` and the two fan translations (`T+Eng v1.1`, `English v1.2`, both 337 MiB, built from the v1.01 disc) carry a plain ELF `EBOOT.BIN`; the `(PSP) (PSN)` image is encrypted like the retail disc |
+
+The PS1 English translation (Absolute Zero v1, `b0ededcf...`) is a patched Redump 151 image and belongs to `ps1-jp`.
+
+## PSP Full Voice Edition: `BOOT.BIN`
+
+ELF32 little-endian, `e_machine` 8 (MIPS), `e_type` `0xffa0` (PSP PRX), flags `0x10a23001`, entry 0 (relocatable), one `PT_LOAD` (file `0x424020`, memory `0x1592f80`, RWX), 24 sections including `.text` (`0x141b68` bytes), `.rel.text`, `.rel.data`, `.sceStub.text`, `.lib.stub`, `.rodata.sceModuleInfo`, `.rodata.sceNid`. That gives the recompiler what the other targets lack: **relocations** (code pointers are marked, so function discovery does not have to guess) and **imported kernel function NIDs** (the HLE surface the runtime must provide, named). Sections carry no symbols. [INFERENCE: `BOOT.BIN` is the same program as the encrypted `EBOOT.BIN` — sizes differ by 338 bytes — not yet compared once decrypted.]
+
+## Order of work
+
+1. **GBA** (`gba-eu`): the smallest and best-documented hardware; no copy protection or coprocessor. Needs: ARM/Thumb discovery with interworking, BIOS HLE (SWI), the PPU, DMA, timers, four sound channels plus Direct Sound. Reference: mGBA.
+2. **SFC** (`sfc-jp`): no coprocessor, so no S-DD1/SA-1 to port; the game's own compression runs as ordinary 65816. Needs the 65816 front end with M/X-flag width tracking (the hard part of static 65816 recompilation), SPC700+DSP audio (run the SPC700 program as is) and the PPU. Reference: bsnes/Mesen2.
+3. **PS1** (`ps1-jp`): the R3000A shares its decoder with `ps2recomp`. Needs overlay/executable loading from the disc (`SLPS_017.70` plus game overlays), GTE, GPU, SPU, CD-ROM and XA/CDDA streaming, memory card. Reference: DuckStation.
+4. **PSP** (`psp-jp-fve`): Allegrex (MIPS32 + VFPU), PRX relocation, `sce*` NID HLE (display, ctrl, audio, io, utility), GE command lists on the host GPU. Reference: PPSSPP. `psp-jp-ndx` follows once the Full Voice Edition boots, since both use the same SDK.
+
+Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked here only so it is identified, never mistaken for Phantasia.
+
+## Not started
+
+Everything after identification: no front end, no runtime, no `prepare` step. Nothing has been run on any release.
