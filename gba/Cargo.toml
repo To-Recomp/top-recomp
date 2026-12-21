@@ -1,0 +1,19 @@
+[package]
+name = "top-gba"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+license = "GPL-3.0-only"
+
+[dependencies]
+nds = { path = "../../../nds-core/crates/nds" }
+gba = { path = "../../../nds-core/crates/gba" }
+gba-frontend = { path = "../../../nds-core/crates/gba-frontend" }
+nds-frontend = { path = "../../../nds-core/crates/nds-frontend" }
+
+[build-dependencies]
+nds-lift = { path = "../../../nds-core/crates/nds-lift" }
+
+[profile.release]
+opt-level = 3
+debug = 1

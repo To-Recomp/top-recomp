@@ -1,0 +1,76 @@
+//! Tales of Phantasia (GBA) player: the engine of `nds-core` with the player's ROM lifted at build time.
+use gba_frontend::{run_headless, run_windowed, HeadlessOpts, WindowOpts};
+use nds_frontend::save::{load_save, save_path_for};
+use std::path::PathBuf;
+
+mod lifted {
+    include!(concat!(env!("OUT_DIR"), "/lifted/lifted.rs"));
+}
+
+const USAGE: &str = "usage: top-gba <rom.gba> [--interp] [--headless] [--frames N] [--dump-every K] [--dump-from N] \
+[--verify N] [--dump-dir DIR] [--script FILE] [--wav FILE] [--stats] [--no-audio] [--scale N] [--save FILE]";
+
+fn main() {
+    if let Err(e) = real_main() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn real_main() -> Result<(), String> {
+    let mut args = std::env::args().skip(1);
+    let mut rom: Option<PathBuf> = None;
+    let (mut headless, mut interp, mut frames_given) = (false, false, false);
+    let mut h = HeadlessOpts { frames: 600, ..Default::default() };
+    let mut w = WindowOpts::default();
+    let mut save: Option<PathBuf> = None;
+    while let Some(a) = args.next() {
+        let mut val = |n: &str| args.next().ok_or(format!("{n} needs a value\n{USAGE}"));
+        match a.as_str() {
+            "--headless" => headless = true,
+            "--interp" => interp = true,
+            "--verify" => h.verify_every = val("--verify")?.parse().map_err(|_| "bad --verify")?,
+            "--frames" => {
+                h.frames = val("--frames")?.parse().map_err(|_| "bad --frames")?;
+                frames_given = true;
+            }
+            "--dump-every" => h.dump_every = Some(val("--dump-every")?.parse().map_err(|_| "bad --dump-every")?),
+            "--dump-from" => h.dump_from = val("--dump-from")?.parse().map_err(|_| "bad --dump-from")?,
+            "--dump-dir" => h.dump_dir = Some(val("--dump-dir")?.into()),
+            "--script" => h.script = Some(val("--script")?.into()),
+            "--wav" => h.wav = Some(val("--wav")?.into()),
+            "--stats" => {
+                h.stats = true;
+                w.stats = true;
+            }
+            "--no-audio" => w.no_audio = true,
+            "--scale" => w.scale = val("--scale")?.parse().map_err(|_| "bad --scale")?,
+            "--save" => save = Some(val("--save")?.into()),
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            s if s.starts_with("--") => return Err(format!("unknown option {s}\n{USAGE}")),
+            _ => rom = Some(a.into()),
+        }
+    }
+    let rom = rom.ok_or(USAGE)?;
+    if h.dump_dir.is_some() || h.script.is_some() || h.wav.is_some() || frames_given {
+        headless = true;
+    }
+    let data = std::fs::read(&rom).map_err(|e| format!("{}: {e}", rom.display()))?;
+    let save_path = save.unwrap_or_else(|| save_path_for(&rom));
+    let mut gba = gba::Gba::new(data, load_save(&save_path));
+    if !interp {
+        gba.set_code_provider(Box::new(lifted::Lifted::default()));
+    }
+    if headless {
+        h.save_path = Some(save_path);
+        run_headless(gba, h)?;
+        Ok(())
+    } else {
+        w.title = "Tales of Phantasia".into();
+        w.save_path = Some(save_path);
+        run_windowed(gba, w)
+    }
+}

@@ -25,6 +25,7 @@ ELF32 little-endian, `e_machine` 8 (MIPS), `e_type` `0xffa0` (PSP PRX), flags `0
 
 Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked here only so it is identified, never mistaken for Phantasia.
 
-## Not started
+## State
 
-Everything after identification: no front end, no runtime, no `prepare` step. Nothing has been run on any release.
+- `gba-eu`: engine written and the game boots and plays from the language screen through the opening battle on the interpreter and on lifted code, see `docs/gba.md`.
+- Other releases: identification only. No front end, no runtime, no `prepare` step.
