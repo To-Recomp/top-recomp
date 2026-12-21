@@ -64,7 +64,7 @@ def main():
         f.write(prefix + lcg_script(777, 6000, 1250, allow_start=False))
     with open(os.path.join(out, "title.txt"), "w") as f:
         f.write("0 0\n")
-    for seed in (7919, 15838, 23757, 31676, 987654321):
+    for seed in (7919, 15838, 23757, 31676, 12345, 987654321):
         with open(os.path.join(out, f"random-{seed}.txt"), "w") as f:
             f.write(lcg_script(seed, 20000))
 

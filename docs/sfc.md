@@ -32,24 +32,38 @@ snes-lift harvest "$ROM" config/sfc-jp.seeds cov-*.txt > new.seeds && mv new.see
 # 3. rebuild
 ```
 
-The committed seeds come from those three scripts plus `random-7919`, `-15838`, `-23757`, `-31676` cut to 6000 frames (for the Sound Mode run: `title.txt` idle for 3000 frames). `random-987654321` was never harvested; it is the out-of-sample check below.
+The committed seeds (5 406) come from those three scripts plus `random-7919`, `-15838`, `-23757`, `-31676` and `-12345`, each cut to 6000 frames, harvested from an empty seeds file. `random-987654321` was never harvested; it is the out-of-sample check below.
 
 ## Verification
 
 `--verify N` runs every instruction a second time on a shadow interpreter (a machine cloned once and stepped in lockstep with the lifted run). After every block it compares the CPU registers and the master clock; after every N-th block all memories and device state (WRAM, SRAM, VRAM/CGRAM/OAM and PPU registers, SPC RAM/DSP/timers/ports, DMA/HDMA, joypads, math unit); at each frame end the frame buffer and audio. The first mismatches are printed with the preceding block addresses and the run fails. The second, independent check is that a lifted run and a `--interp` run end with the same frame-buffer and audio hashes.
 
-Results (these exact runs, release build, seeds as committed; hashes are `fb_hash`/`audio_hash` of `--headless`):
+Results (these exact runs, release build, current `snes-core` with the time-stamped SPC port accesses, seeds as committed; hashes are `fb_hash`/`audio_hash` of `--headless`):
 
 | Script (frames) | interp = lifted | `--verify` | lifted share of executed instructions |
 | --- | --- | --- | --- |
-| newgame: title, name entry, random name, opening battle (8000; also the first 5000: `f57a8f9130ff95b4`/`dfcc44465521998f`) | `efaa5518e2537177`/`c694a7fddfb2d88e` | 7: 0 mismatches, 6 872 260 full compares | 99.60 % |
-| sound: title, Down Down Start, songs, random buttons (6500) | `c61d90f5aa130026`/`6b0a726d90a771cc` | 7: 0 mismatches, 6 019 626 full compares | 99.08 % |
-| title: no input, intro, title, attract demo (3000) | `a5247a467f623380`/`e806b71c3181a86d` | 7: 0 mismatches, 2 632 047 full compares | 98.82 % |
-| random-987654321, LCG masks every 20 frames, never harvested (20000) | `b0626881baf2be67`/`dbe09d92dd9197ce` | 3 on the first 6000 (`3751b3769b69d41b`/`587ec7cbd199aac4`): 0 mismatches, 12 264 234 full compares | 99.59 % |
+| newgame: title, name entry, random name, opening battle (8000) | `efaa5518e2537177`/`5e5efdd4e8c9a7f3` | 7: 0 mismatches, 6 872 257 full compares | 99.60 % |
+| sound: title, Down Down Start, songs, random buttons (6500) | `164d94d216a180e2`/`137ab3f6c216ff38` | 7: 0 mismatches, 6 023 088 full compares | 99.08 % |
+| title: no input, intro, title, attract demo (3000) | `a5247a467f623380`/`e9c96a294754ff1e` | 7: 0 mismatches, 2 632 078 full compares | 98.82 % |
+| random-12345, LCG masks every 20 frames (20000) | `14b75bc599c2192a`/`fc3cbdf071dd930c` | 3 on the first 6000 (`ff1a5cd13da4ff82`/`afdacfd1f278b5ae`, equal to `--interp` at 6000): 0 mismatches, 11 326 086 full compares | 98.06 % |
+| random-987654321, never harvested (20000) | `75760d2d9eefe237`/`73948e55819ffee8` | 3 on the first 6000 (`3751b3769b69d41b`/`556dccc4808633de`): 0 mismatches, 12 264 194 full compares | 98.58 % |
 
-The lift: 19 392 blocks, 78 886 instructions, 177 769 code bytes, 13 MB of generated Rust in 103 files (400 blocks per file). `cargo build -p top-sfc` (build script plus rustc, `-j4`, `nice`): 41 s wall, 5.0 GB peak resident (first build including dependencies: 1 min 1 s, 4.2 GB). The interpreted remainder (0.4-1.2 %) is mostly interrupt-cut blocks and MVN/MVP/WAI [INFERENCE: not measured per cause].
+`random-12345` plays on: PNG dumps every 2000 frames show the opening battle (2000), the ritual cutscene (4000, 6000), a house dialogue (8000), a black transition (10000), a town dialogue with Chester (12000), the item menu (14000) and the status menu (16000, 18000). At 20000 a map shows corrupted background tiles (not investigated; PPU or transition state). Before the SPC time-stamping fix this script froze from frame 4000 because the SPC had died.
 
-Speed: 5000 frames of newgame: 7.1 s lifted, 7.5 s interpreted; 20000 random frames: 38.1 s lifted, 40.1 s interpreted (headless, one core). The gain is small because the machine, not the CPU, dominates: perf sampling of 2000 frames puts `Ppu::render_scanline` at 64 % of the time and the 65816 plus bus at 15.8 % lifted against 18.7 % interpreted. `--verify` costs about 3x.
+The lift: 19 423 blocks, 78 998 instructions, 178 021 code bytes, 13 MB of generated Rust in 50 files (400 blocks per file). `cargo build -p top-sfc` (build script plus rustc, `-j4`, `nice`, dependencies already built): 60 s wall, 5.0 GB peak resident. The interpreted remainder (0.9-1.9 %) is mostly interrupt-cut blocks and MVN/MVP/WAI [INFERENCE: not measured per cause].
+
+Speed (headless, one core, lifted / interpreted): newgame 8000 frames 10.6 s / 10.8 s; sound 11.9 s / 11.8 s; title 4.8 s / 4.7 s; random-987654321 20000 frames 40.6 s / 40.8 s; random-12345 42.6 s / 41.9 s. No measurable gain: the machine, not the CPU, dominates (an earlier perf sampling of 2000 frames put `Ppu::render_scanline` at 64 % of the time and the 65816 plus bus at about 16-19 %). `--verify` costs about 3x.
+
+## Windows smoke (wine)
+
+`snes-run.exe` cross-built with `cargo xwin build --release --target x86_64-pc-windows-msvc -p snes-frontend` (in the `snes-core` workspace) runs under wine and gives the Linux hashes:
+
+```sh
+wine snes-run.exe "<rom>.sfc" --headless --frames 1100 --script newgame.txt
+# frames=1100 fb_hash=0dd2c6b8b0bda887 audio_hash=35598703d8b95288  (same from Linux snes-run, top-sfc lifted)
+```
+
+This is a wine check of the engine only (no lifted code in `snes-run`). The real Windows machine `win` was offline and has not been tested.
 
 ## Known limits
 
@@ -57,5 +71,4 @@ Speed: 5000 frames of newgame: 7.1 s lifted, 7.5 s interpreted; 20000 random fra
 - A block interrupted by an NMI/IRQ at an inner instruction boundary finishes on the interpreter up to the next block start.
 - MVN, MVP, WAI, STP, BRK, COP, WDM always run on the interpreter; code in WRAM is never lifted.
 - Seeds are specific to the `sfc-jp` dump; another dump is simply not lifted.
-- The first scripted random run (`random-12345`) freezes in a battle spell animation from about frame 4000 to 20000 on the interpreter as well; not investigated (engine or game behaviour unknown).
 - Only the NTSC ExHiROM Japanese dump was exercised.
