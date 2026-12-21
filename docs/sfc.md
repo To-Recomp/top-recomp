@@ -38,21 +38,21 @@ The committed seeds (5 406) come from those three scripts plus `random-7919`, `-
 
 `--verify N` runs every instruction a second time on a shadow interpreter (a machine cloned once and stepped in lockstep with the lifted run). After every block it compares the CPU registers and the master clock; after every N-th block all memories and device state (WRAM, SRAM, VRAM/CGRAM/OAM and PPU registers, SPC RAM/DSP/timers/ports, DMA/HDMA, joypads, math unit); at each frame end the frame buffer and audio. The first mismatches are printed with the preceding block addresses and the run fails. The second, independent check is that a lifted run and a `--interp` run end with the same frame-buffer and audio hashes.
 
-Results (these exact runs, release build, current `snes-core` with the time-stamped SPC port accesses, seeds as committed; hashes are `fb_hash`/`audio_hash` of `--headless`):
+Results (these exact runs, release build, current `snes-core` with the time-stamped SPC port accesses and the VRAM read-prefetch fix, seeds as committed; hashes are `fb_hash`/`audio_hash` of `--headless`):
 
 | Script (frames) | interp = lifted | `--verify` | lifted share of executed instructions |
 | --- | --- | --- | --- |
 | newgame: title, name entry, random name, opening battle (8000) | `efaa5518e2537177`/`5e5efdd4e8c9a7f3` | 7: 0 mismatches, 6 872 257 full compares | 99.60 % |
 | sound: title, Down Down Start, songs, random buttons (6500) | `164d94d216a180e2`/`137ab3f6c216ff38` | 7: 0 mismatches, 6 023 088 full compares | 99.08 % |
 | title: no input, intro, title, attract demo (3000) | `a5247a467f623380`/`e9c96a294754ff1e` | 7: 0 mismatches, 2 632 078 full compares | 98.82 % |
-| random-12345, LCG masks every 20 frames (20000) | `14b75bc599c2192a`/`fc3cbdf071dd930c` | 3 on the first 6000 (`ff1a5cd13da4ff82`/`afdacfd1f278b5ae`, equal to `--interp` at 6000): 0 mismatches, 11 326 086 full compares | 98.06 % |
+| random-12345, LCG masks every 20 frames (20000) | `c865d4252e53417f`/`fc3cbdf071dd930c` | 3 on the first 6000 (`ff1a5cd13da4ff82`/`afdacfd1f278b5ae`, equal to `--interp` at 6000): 0 mismatches, 11 326 086 full compares | 98.06 % |
 | random-987654321, never harvested (20000) | `75760d2d9eefe237`/`73948e55819ffee8` | 3 on the first 6000 (`3751b3769b69d41b`/`556dccc4808633de`): 0 mismatches, 12 264 194 full compares | 98.58 % |
 
-`random-12345` plays on: PNG dumps every 2000 frames show the opening battle (2000), the ritual cutscene (4000, 6000), a house dialogue (8000), a black transition (10000), a town dialogue with Chester (12000), the item menu (14000) and the status menu (16000, 18000). At 20000 a map shows corrupted background tiles (not investigated; PPU or transition state). Before the SPC time-stamping fix this script froze from frame 4000 because the SPC had died.
+`random-12345` plays on: PNG dumps every 2000 frames show the opening battle (2000), the ritual cutscene (4000, 6000), a house dialogue (8000), a black transition (10000), a town dialogue with Chester (12000), the item menu (14000) and the status menu (16000, 18000). At 20000 a town map renders cleanly (an earlier PPU VRAM read-prefetch bug had corrupted its tiles from about frame 19600). Before the SPC time-stamping fix this script froze from frame 4000 because the SPC had died.
 
 The lift: 19 423 blocks, 78 998 instructions, 178 021 code bytes, 13 MB of generated Rust in 50 files (400 blocks per file). `cargo build -p top-sfc` (build script plus rustc, `-j4`, `nice`, dependencies already built): 60 s wall, 5.0 GB peak resident. The interpreted remainder (0.9-1.9 %) is mostly interrupt-cut blocks and MVN/MVP/WAI [INFERENCE: not measured per cause].
 
-Speed (headless, one core, lifted / interpreted): newgame 8000 frames 10.6 s / 10.8 s; sound 11.9 s / 11.8 s; title 4.8 s / 4.7 s; random-987654321 20000 frames 40.6 s / 40.8 s; random-12345 42.6 s / 41.9 s. No measurable gain: the machine, not the CPU, dominates (an earlier perf sampling of 2000 frames put `Ppu::render_scanline` at 64 % of the time and the 65816 plus bus at about 16-19 %). `--verify` costs about 3x.
+Speed (headless, one core, lifted / interpreted): newgame 8000 frames 10.9 s / 11.2 s; sound 11.8 s / 12.2 s; title 5.0 s / 4.8 s; random-987654321 20000 frames 41.0 s / 39.4 s; random-12345 41.7 s / 41.9 s. No measurable gain: the machine, not the CPU, dominates (an earlier perf sampling of 2000 frames put `Ppu::render_scanline` at 64 % of the time and the 65816 plus bus at about 16-19 %). `--verify` costs about 3x.
 
 ## Windows smoke (wine)
 
