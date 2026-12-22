@@ -72,5 +72,5 @@ Retail disc, headless, scripted input (`tools/ps1_session.py`), pictures looked 
 ## Not verified
 
 - The exit of Toltus on foot, a battle with the player choosing spells from the battle menu, the field after leaving a house by walking, and everything past the first scene transitions that were not loaded from a patched save.
-- A real DualShock (only a virtual Xbox 360 pad through `/dev/uinput` was used), sound by ear (the sound was recorded and measured, never listened to), a real sound device (SDL's disk audio driver was used), CD-DA, mini-games, Windows outside wine, closing the window right after an in-game save (the close and the two-second flush paths are read from code and the unit-tested `Sio::flush`, not exercised with a save).
+- A real DualShock (only a virtual Xbox 360 pad through `/dev/uinput` was used), sound by ear (the sound was recorded and measured, never listened to), a real sound device (SDL's disk audio driver was used), CD-DA, mini-games, a real Windows pad, closing the window right after an in-game save (the close and the two-second flush paths are read from code and the unit-tested `Sio::flush`, not exercised with a save).
 - Exact audio equality between generated code and interpreter once a card is involved (above).
