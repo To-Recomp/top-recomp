@@ -43,7 +43,7 @@ jobs:
     name: archive (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - os: linux
@@ -54,6 +54,9 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Linux build dependencies (gamepad: libudev, audio: ALSA)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev pkg-config
       - uses: actions/checkout@v7
         with:
           path: top/top-recomp
