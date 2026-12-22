@@ -95,7 +95,7 @@ wine snes-run.exe "<rom>.sfc" --headless --frames 1100 --script newgame.txt
 # frames=1100 fb_hash=0dd2c6b8b0bda887 audio_hash=35598703d8b95288  (same from Linux snes-run, top-sfc lifted)
 ```
 
-This is a wine check of the engine only (no lifted code in `snes-run`). The real Windows machine `win` was offline and has not been tested.
+This is a wine check of the engine only (no lifted code in `snes-run`). The real Windows machine is covered in `docs/status.md` (release v0.1.0 on Windows 11).
 
 `top-sfc.exe` (`cargo xwin build --release --target x86_64-pc-windows-msvc -p top-sfc`, the ROM lifted by the host build script) runs under wine in a virtual desktop (`wine explorer /desktop=toptest,768x672 top-sfc.exe "Z:\path\rom.sfc"`): the window opens and renders the intro, title and attract battle, sound reaches the device, and a scripted window run (`--window --script sound.txt --frames 2900 --wav`) writes the same samples as the Linux window (`3ce4d86253bf9751`). `tools/window_test.py sfc top-sfc.exe ROM DIR --only wine` repeats it.
 

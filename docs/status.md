@@ -18,3 +18,19 @@ catalog once a published archive of this repository prepares and runs it; until 
 Per image, `top identify` also says whether the file is **known** (its SHA-1 is in `dumps.toml`). An image that carries the
 game's header but is not listed (another dump, a fan patch) is reported as `unsupported`: `top prepare` refuses it without
 `--force`, and nothing guarantees it works. Where the release has a status, it applies to the listed images only.
+
+## Verified on a real Windows machine (release v0.1.0)
+
+Windows 11 Pro 10.0.26300, Core i7-6700K 4.0 GHz, 32 GB, GeForce GTX 980, 1920x1080, audio through the HDMI monitor (WASAPI, 48 kHz), no gamepad attached, nobody signed in (windows tests ran on the console through `tools/win_console.ps1`, real screen capture and real key presses). Nothing but the archive was installed for SFC/GBA.
+
+| Check | Result |
+| --- | --- |
+| Download of `top-recomp-0.1.0-windows-x86_64.zip` with no credentials, SHA-256 against `SHA256SUMS` | equal |
+| `top.cmd` / `top.ps1` `--version`, `doctor`, `identify` on SFC, 3 GBA, PS1 `.cue`, 4 PSP images | correct on every image, the same as Linux; found and fixed: `identify` crashed on the Japanese title of Narikiri Dungeon X when output is redirected (code page 1252) |
+| `top prepare` for SFC and GBA (bundled interpreter player) | works without any toolchain |
+| SFC, GBA headless frame and audio hashes (newgame, sound, title, random, journey, language, 2 400 to 38 912 frames) and the WAV files | byte-identical to Linux (`top run` adds `--save`: a run that saves changes later runs, compare with the player called directly) |
+| Windows window of `top-sfc.exe` / `top-gba.exe` | native size, picture, keyboard moves the menu cursor, resize rescales by whole factors, F11 fullscreen, close exits 0; real-time by the wall clock (60.09 Hz SFC, 59.69 Hz GBA); an audio device opens with no underrun; scripted window run writes the same samples as Linux (`3ce4d86253bf9751`, `8f5b88fe1d9cb4c4`); save and Continue through the window |
+| `sfc_savetest.py`, `gba_savetest.py` | same hashes as Linux; the SFC corrupted-slot check compared the wrong thing (fixed) |
+| PlayStation and PSP | no prebuilt player in the archive. With a portable clang-cl, Ninja, CMake and an MSVC sysroot in a scratch folder, `top prepare` built PS1 in 114 s, FVE in 119 s and NDX v1.2 in 131 s; the PS1 session (title, name entry, opening battle, credits, 9 000 frames) gives picture, audio and cycle logs and WAV identical to Linux; the PSP 3 000-frame sessions (logos, movie skip, title, menu, name entry) give identical picture hashes and WAVs that differ in 4 to 5 of 4.4 million samples by 1 LSB (floating point, as under wine); SDL windows show the title, Enter changes the picture, F11, close exits 0, PS1 60.02 and PSP 59.1 frames per second |
+
+Not tested: a gamepad, a machine without the Visual C++ runtime, Visual Studio Build Tools (a clang-cl toolchain was used), a signed-in desktop, loudspeakers (the audio device was opened and fed without underrun; nobody listened). `--stats` read 0.7 to 0.9 % too high on Windows (fixed in snes-core and nds-core, wall-clock pacing was correct).
