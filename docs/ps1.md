@@ -1,6 +1,6 @@
 # PlayStation: recompiled on ps2recomp's `ps1rt`
 
-Tales of Phantasia (`ps1-jp`, Redump 151) runs as code generated from the player's disc by `ps1-gen` on the runtime `ps1rt` of `ps2recomp` (branch `feat/ps1-front-end`), the PS1 front end written for Tales of Eternia. This repository only holds what is specific to Phantasia: `config/ps1-jp.cfg`, `config/ps1.toml`, `ps1/` (a three-line `main`) and `tools/top.py` (`scripts/top prepare`). Decision: `docs/adr/0004-ps1-reuses-ps2recomp-ps1rt.md`.
+Tales of Phantasia (`ps1-jp`, Redump 151) runs as code generated from the player's disc by `ps1-gen` on the runtime `ps1rt` of `ps2recomp` (`main`), the PS1 front end written for Tales of Eternia. This repository only holds what is specific to Phantasia: `config/ps1-jp.cfg`, `config/ps1.toml`, `ps1/` (a three-line `main`) and `tools/top.py` (`scripts/top prepare`). Decision: `docs/adr/0004-ps1-reuses-ps2recomp-ps1rt.md`.
 
 ## Use
 
@@ -11,7 +11,19 @@ scripts/top run "<disc>.cue" [--data DIR]
 
 `top prepare` builds `ps1-gen`, generates C++ from `SLPS_017.70` on the disc into the data folder's build tree, builds `top_ps1` and installs it as `<data>/bin/top-game`, then deletes the build tree. It needs cmake, a C++17 compiler and the `ps2recomp` sources (a checkout next to this repository, `PS2RECOMP_DIR`, or `engine/ps2recomp` of a release archive). Nothing is written next to the disc. The image decides the config: the retail disc gets `config/ps1-jp.cfg`, the Absolute Zero English patch `config/ps1-jp-en-az.cfg` (see below). The memory card is `<data>/saves/<profile>.mcd`; by hand: `top_ps1 --disc "<disc>.cue" --memcard-a <card.mcd>`.
 
-Headless options of the runner (`ps1rt/runner/runner.hpp`): `--frames N`, `--press FRAME:BUTTON[+BUTTON]:HOLD`, `--shot`, `--shot-every N:PREFIX`, `--dump-ram`, `--interpret` (no generated code), `--hash-log PATH` (picture hash, audio hash and cycles per frame), `--memcard-a PATH`. With SDL2 at build time a window opens instead.
+The build (`top prepare`) links SDL2 (the system one, else downloaded and built static). `top_ps1` then opens a window of 960x720 (`--scale N`: N times 320x240, `--fullscreen` or F11), keeps the picture 4:3 whatever the window shape, and plays the sound through the default device.
+
+| Input | Keyboard | Controller (SDL game controller, hot plug works) |
+| --- | --- | --- |
+| D-pad | arrows | D-pad |
+| Cross / circle / square / triangle | Z / X / A / S | A / B / X / Y |
+| L1 / R1 / L2 / R2 | Q / W / E / R | shoulders / triggers |
+| Start / select | Enter / Right Shift or Backspace | Start / Back |
+| Sticks, L3, R3 | | sticks, stick buttons |
+
+Esc or the close button ends the game between two frames and writes the memory card; the card file is also written every two seconds, so a killed process loses at most that. The pad answers like a DualShock that powers up in **digital** mode (id 0x41, as on the console): the retail game and the English patch's digital-only libpad both work, and the sticks are only read once the game itself switches the pad to analog (commands 0x43/0x44). There is no key to toggle it: the game decides, like on the console.
+
+Options of the runner (`ps1rt/runner/runner.hpp`): `--frames N`, `--press FRAME:BUTTON[+BUTTON]:HOLD`, `--shot`, `--shot-every N:PREFIX`, `--dump-ram`, `--interpret` (no generated code), `--hash-log PATH` (picture hash, audio hash and cycles per frame), `--wav PATH` (headless: the sound as a 44.1 kHz stereo `.wav`), `--memcard-a PATH`, `--no-window` (headless even when built with SDL2; scripted sessions and `tools/ps1_session.py` use it), `--title`, `--scale`, `--fullscreen`. A window run prints `window closed after N frames (S s, F frames per second)`.
 
 ## Measured
 
@@ -49,8 +61,16 @@ Retail disc, headless, scripted input (`tools/ps1_session.py`), pictures looked 
 - **Generated vs interpreter.** 6000 frames title to name entry (no card): 0 pictures and 0 audio blocks differ. 12 100 frames Continue, world map, battle: 2 pictures differ, but 3285 audio blocks (stretches of a few hundred frames: a device write inside a block lands on the other side of a 2048-cycle tick; see ADR 0003 of `ps2recomp`).
 - **Windows.** `top_ps1.exe` cross built with clang-cl against the xwin sysroot (`~/.cache/cargo-xwin`), run under wine: pictures and audio hashes of the 3000-frame title session and of the 12 100-frame world-map and battle session equal the Linux build frame for frame.
 
+## Window, sound and controller (X11 window, `tools/frontend_check.py`, `tools/wav_analyze.py`)
+
+- **Window.** 960x720 by default; resized to 1400x500 and 500x700 the picture keeps its shape (bars). 60.03 frames per second over 31 s (`window closed after 1875 frames (31.23 s, ...)`), exit status 0 when the window is closed by the window manager.
+- **Input.** Keyboard (Return x4 skips the movie to the menu, Down/Down/Up moves the cursor NEW GAME, CONTINUE, CUSTOM, CONTINUE) and a virtual Xbox 360 pad (start, down, up reach the game: the pad word seen by the front end changes as pressed; the menu follows).
+- **Sound.** Recorded with SDL's disk driver and with `--wav`: movie, title, name entry, opening battle and credits are not silent (per-second RMS -15 to -30 dB in music, peaks -4 dB, no clipping, left/right within 0.4 dB, no dropouts in the movie). The XA soundtrack of the opening movie against `ffmpeg -f psxstr` (adpcm_xa) resampled to 44.1 kHz: correlation 0.989 to 0.999 in 2 s windows over 20 s, constant lag (no drift), gain 0.656 (the game's CD volume). `ps1rt_test_spu` and the other 20 `ps1rt`/`psprt` unit tests pass.
+- **English patch (Absolute Zero v1), `RELEASE=ps1-jp-en-az`, window.** The keyboard (digital pad) answers the preference screen (Right, X), then the patch notice and the opening movie play; only that far was looked at.
+- **Windows.** `top_ps1.exe` (clang-cl, xwin sysroot, SDL2 static) under wine: 2500 frames of picture, audio, cycle and register hashes and the 1600-frame `.wav` are byte-identical to Linux; in a wine virtual desktop the window shows the opening movie.
+
 ## Not verified
 
 - The exit of Toltus on foot, a battle with the player choosing spells from the battle menu, the field after leaving a house by walking, and everything past the first scene transitions that were not loaded from a patched save.
-- Real DualShock, sound by ear, XA voices (the audio hash shows determinism and non-silence only), CD-DA, mini-games, the window front end (no SDL2), Windows outside wine.
+- A real DualShock (only a virtual Xbox 360 pad through `/dev/uinput` was used), sound by ear (the sound was recorded and measured, never listened to), a real sound device (SDL's disk audio driver was used), CD-DA, mini-games, Windows outside wine, closing the window right after an in-game save (the close and the two-second flush paths are read from code and the unit-tested `Sio::flush`, not exercised with a save).
 - Exact audio equality between generated code and interpreter once a card is involved (above).
