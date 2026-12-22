@@ -2,7 +2,9 @@ import sys
 import wave
 from pathlib import Path
 
-import numpy as np
+import pytest
+
+np = pytest.importorskip("numpy")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import wav_analyze as wa  # noqa: E402
