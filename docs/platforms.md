@@ -31,5 +31,5 @@ Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked h
 - `sfc-jp`: engine written (`snes-core`) and the game boots and plays from the intro through the title, name entry and the opening battle, and Sound Mode, interpreted and lifted, see `docs/sfc.md`.
 - `ps1-jp`: generated from `SLPS_017.70` and run on `ps1rt`; the game plays from the Namco logo through the opening movie, title, name entry, the opening battle and the prologue to the first walkable map, generated and interpreted, see `docs/ps1.md`. The English patch does not boot yet.
 - `psp-jp-fve`: generated from `BOOT.BIN` and run on `psprt` (ADR 0005); logos, title, name entry, opening battle, prologue and the first walkable map seen in frame dumps; no sound, no movies, no window, see `docs/psp.md`.
-- `psp-jp-ndx`: the English translations (plain PRX `EBOOT.BIN`) reach title, menu, name entry and the opening battle; retail needs a player-supplied decrypted `EBOOT.BIN`; see `docs/psp.md`.
+- `psp-jp-ndx`: the English translations (plain PRX `EBOOT.BIN`) play from the opening movie through name entry, the opening battle and the prologue to the first walkable map; the v0.04 prototype reaches a 3D field; retail needs a player-supplied decrypted `EBOOT.BIN`; see `docs/psp.md`.
 - Other releases: identification only.
