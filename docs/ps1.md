@@ -40,15 +40,17 @@ On a scripted session (name entry, opening battle, credits, prologue, Toltus, th
 
 ## What was verified
 
-See the issue #3 comment for commands and results. In short: the retail disc plays from the Namco logo through the opening movie (MDEC), title, name entry, the opening battle, the credits, the prologue cut-scenes and the first walkable map (Toltus) with scripted input only; the generated code and the interpreter give identical pictures and audio hashes on the title-to-name-entry-to-confirmation session; Continue with an empty memory card reports no data.
+Retail disc, headless, scripted input (`tools/ps1_session.py`), pictures looked at:
+
+- Namco logo, opening movie, title, name entry, the opening battle, the prologue and Toltus, as before.
+- **Memory card.** In Toltus the menu entry Save is greyed by the game itself (the field menu disables it unless a flag of the map script, bit 1 of the byte at `0x80088727`, is set; the world map does not grey it). With that flag poked, Save writes one block `BISLPSP01770.TOP.A` on a scratch card (`--memcard-a`), "データをセーブしました" is shown; the same session on a fresh card gives byte-identical card images; saving again over it changes only the play-time bytes and the checksum; a card that `ps1rt` formatted through the game's own Format screen takes the save the same way. Restarting with that card, Continue lists the slot (0:08, Cress and Chester), loads and shows Toltus with the area banner. Without a card the title's Continue cannot be selected and Save says "メモリーカードがありません"; an unformatted card gives "フォーマットされていません", Continue refuses and Save offers the format; a card with a damaged save reports "データが破壊されています".
+- **Beyond Toltus** (cheat: `tools/ps1_savepatch.py` sets the map of a scratch save, so the session starts on the world map, maps 1/2/3/5, instead of walking there; the exit of Toltus was not found by scripted walking): world map with its minimap, a random battle against Anacondas (several turns: sword attacks, a skill, healing spells), the result screen and the way back to the world map, and 90 maps loaded one after the other (villages, houses, forest, castle, ship) as a smoke test. The game menu (items, equip, status, Save) opens in all of them.
+- **Audio.** The per-frame audio hash is not silence in every 1500-frame window from the title on, in the battle and on the world map, and the windows differ from each other.
+- **Generated vs interpreter.** 6000 frames title to name entry (no card): 0 pictures and 0 audio blocks differ. 12 100 frames Continue, world map, battle: 2 pictures differ, but 3285 audio blocks (stretches of a few hundred frames: a device write inside a block lands on the other side of a 2048-cycle tick; see ADR 0003 of `ps2recomp`).
+- **Windows.** `top_ps1.exe` cross built with clang-cl against the xwin sysroot (`~/.cache/cargo-xwin`), run under wine: pictures and audio hashes of the 3000-frame title session and of the 12 100-frame world-map and battle session equal the Linux build frame for frame.
 
 ## Not verified
 
-- Not done in this pass: the English patch stall (it sits with interrupts disabled, `SR.IEc = 0`, in a loop after the SPU upload, with a vertical-blank interrupt pending; not investigated further), a real save and load, and a Windows executable (no cross toolchain was looked for). Earlier note: saving: the menu entry is greyed out in Toltus (it works on the world map [INFERENCE]), so no save was written and read back.
-- The generated code charges cycles at function entries and backward branches only (ADR 0002 of `ps2recomp`), so on forward paths it counts fewer than the interpreter and runs somewhat ahead of it in emulated time. Frame-for-frame equality therefore only holds while the game waits on input (the stable pictures of the check above); the opening battle and later animations diverge in timing between the two.
-- Sound by ear, XA streaming of the voices (the audio hash only shows determinism), CD-DA, the mini-games, the world map, battles beyond the prologue, Windows (no toolchain here), the window front end (no SDL2).
-
-
-## Sessions
-
-`tools/ps1_session.py` runs scripted headless sessions (press/mash/random/poke/shot directives), builds contact sheets and compares hash logs. Memory-card save/load on the retail disc is not verified: the menu's Save entry is disabled in Toltus (the cursor skips it) and its enabling flag was not located; the game's card code (file API on `bu00:` through B0 0x32..0x43) is resident in the executable at 0x8001a000..0x8001c600 and the save screen is the overlay at entry 3 plus the engine's 0x800ac000 range.
+- The exit of Toltus on foot, a battle with the player choosing spells from the battle menu, the field after leaving a house by walking, and everything past the first scene transitions that were not loaded from a patched save.
+- Real DualShock, sound by ear, XA voices (the audio hash shows determinism and non-silence only), CD-DA, mini-games, the window front end (no SDL2), Windows outside wine.
+- Exact audio equality between generated code and interpreter once a card is involved (above).

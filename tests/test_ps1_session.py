@@ -16,13 +16,14 @@ def test_press_mash_poke_and_shot_expand_to_runner_arguments():
     poke 50 0x80090000 0x1234 2
     poke 60 0x80090004 7
     shot 500
+    ram 600
     peek 0x80090000 4
     """
     assert ps.expand(text) == [
         "--press", "300:start:6", "--press", "400:up+circle:12",
         "--press", "100:cross:3", "--press", "110:cross:3", "--press", "120:cross:3",
         "--poke", "50:0x80090000:0x1234:2", "--poke", "60:0x80090004:0x7:4",
-        "--shot-at", "500:{out}/shot-500.png", "--peek", "0x80090000:4",
+        "--shot-at", "500:{out}/shot-500.png", "--dump-ram-at", "600:{out}/ram-600.bin", "--peek", "0x80090000:4",
     ]
 
 
@@ -46,3 +47,11 @@ def test_compare_counts_differing_pictures_and_audio(tmp_path):
     a.write_text("1 video=aa audio=11 cycles=100 pc_ra=0\n2 video=bb audio=22 cycles=200 pc_ra=0\n3 video=cc audio=33 cycles=300 pc_ra=0\n")
     b.write_text("1 video=aa audio=11 cycles=100 pc_ra=0\n2 video=xx audio=22 cycles=190 pc_ra=0\n3 video=cc audio=34 cycles=305 pc_ra=0\n")
     assert ps.compare(a, b) == {"frames": 3, "video": 1, "audio": 1, "max_cycles": 10}
+
+
+def test_audio_summary_counts_blocks_that_are_not_silence(tmp_path):
+    log = tmp_path / "h.log"
+    lines = [f"{f} video=aa audio={ps.SILENCE if f <= 3 else format(f, '016x')} cycles=1 pc_ra=0" for f in range(1, 7)]
+    log.write_text("\n".join(lines) + "\n")
+    assert ps.audio_summary(log, 3) == [(1, 3, 0, 1), (4, 3, 3, 3)]
+    assert ps.audio_summary(log, 4) == [(1, 4, 1, 2), (5, 2, 2, 2)]
