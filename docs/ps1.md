@@ -28,11 +28,11 @@ Headless options of the runner (`ps1rt/runner/runner.hpp`): `--frames N`, `--pre
 
 `DAT/HEAD.BIN` is 1364 little-endian 32-bit byte offsets into `DAT/DATA.BIN` (the last one is the file size). Most entries are compressed; a few are stored raw.
 
-### Overlays: resident code recompiled, the rest interpreted
+### Overlays: the code in `DAT/DATA.BIN`
 
-There is **no overlay file** on the disc as on Eternia: the code the executable does not hold is inside compressed entries of `DATA.BIN`, loaded by the game's own routines. With the interpreter fallback traced (`PS1RT_TRACE_INTERP=1`) the first 16 000 frames of a new game call code that is not generated in three places: low RAM near `0x80002000` (written at start-up), `0x8008e000..0x800b8000` (loaded once at start-up; its contents do not change afterwards) and `0x800e6000..0x80134000` (replaced while the game runs). The first two are resident for the whole session. They run in the `ps1rt` interpreter, which is complete for the R3000A and a different code path from the generated one; the whole session runs at roughly 1000 frames per second headless, so there is no pressing reason to recompile them. [INFERENCE: the third range holds the code of several scenes (field, battle, menu); it was not enumerated.]
+There is no overlay file on the disc: the code the executable does not hold is in entries of `DAT/DATA.BIN` (`DAT/HEAD.BIN` lists 1364 words, each `sector << 11 | tail`). An entry is one block with a 9-byte header (type 0/1/3, compressed and expanded size) and an LZSS stream that the game's routine at `0x80023490` expands, or code stored as is. `tools/ps1_unpack.py` (tested in `tests/test_ps1_unpack.py`) expands the entries named by `packed_overlay` lines of `config/ps1-jp.cfg` at prepare time, and `ps1-gen` generates them as overlays; nothing is committed. The game's code slots (found from the loads of a running game and from the call targets of each image): `0x8008e970` the engine (entry 2, loaded once), `0x8008ae00` (the tail of the executable's own text is its initial image, entries 5, 16, 19, 20, 21), `0x800e6008` (entries 3, 6, 8, 668, 1089; 1045 at `0x800e9308`) and `0x801ede00` (17, 18). Slots in different windows are in effect at once; an image is recognised by the hash of its code, so changes to its data do not matter.
 
-Recompiling them needs those images out of `DATA.BIN`: either the game's decompressor reimplemented from the executable, or an image captured from a headless run of the player's own game at prepare time. Neither was done.
+On a scripted session (name entry, opening battle, credits, prologue, Toltus, the second name entry) with the full set, all but 28 distinct call targets run as generated code (what remains is the BIOS patch area and functions without a stack-frame prologue, which the interpreter runs). Entry 6 is large and may be mostly data.
 
 ## English patch (Absolute Zero v1)
 
@@ -44,6 +44,6 @@ See the issue #3 comment for commands and results. In short: the retail disc pla
 
 ## Not verified
 
-- Saving: the menu entry is greyed out in Toltus (it works on the world map [INFERENCE]), so no save was written and read back.
+- Not done in this pass: the English patch stall (it sits with interrupts disabled, `SR.IEc = 0`, in a loop after the SPU upload, with a vertical-blank interrupt pending; not investigated further), a real save and load, and a Windows executable (no cross toolchain was looked for). Earlier note: saving: the menu entry is greyed out in Toltus (it works on the world map [INFERENCE]), so no save was written and read back.
 - The generated code charges cycles at function entries and backward branches only (ADR 0002 of `ps2recomp`), so on forward paths it counts fewer than the interpreter and runs somewhat ahead of it in emulated time. Frame-for-frame equality therefore only holds while the game waits on input (the stable pictures of the check above); the opening battle and later animations diverge in timing between the two.
 - Sound by ear, XA streaming of the voices (the audio hash only shows determinism), CD-DA, the mini-games, the world map, battles beyond the prologue, Windows (no toolchain here), the window front end (no SDL2).
