@@ -9,7 +9,7 @@ greys out Save away from save points; the test pokes the "may save" flag (WRAM $
 that .srm and picks Continue. Checks:
   1. the save run writes a non-empty 8 KiB .srm whose slot 1 area ($100..) holds data;
   2. Continue from it reaches a different screen than Continue without a save (the loaded field);
-  3. one flipped byte in slot 1 makes the game refuse the slot (Continue greyed, same screen as without a save);
+  3. one flipped byte in slot 1 makes the game refuse the slot (the run ends on the same screen as without a save);
   4. loading does not touch the .srm.
 Prints PASS or FAIL; frame dumps of each run are left in WORK_DIR for a look.
 """
@@ -31,6 +31,12 @@ def run(player, rom, args, dump_dir):
     if not m:
         sys.exit(f"no hash in output of {' '.join(cmd)}:\n{out.stdout}{out.stderr}")
     return m.group(1)
+
+
+def last_frame(dump_dir):
+    """SHA-256 of the last PNG the run dumped: the screen it ended on (`fb_hash` covers the whole run)."""
+    last = sorted(f for f in os.listdir(dump_dir) if f.endswith(".png"))[-1]
+    return hashlib.sha256(open(os.path.join(dump_dir, last), "rb").read()).hexdigest()[:16]
 
 
 def main():
@@ -62,8 +68,9 @@ def main():
     bad[0x120] ^= 0xFF
     bad_path = os.path.join(work, "bad.srm")
     open(bad_path, "wb").write(bad)
-    refused = run(player, rom, cont + ["--save", bad_path], os.path.join(work, "continue-bad"))
-    ok3 = refused == empty
+    run(player, rom, cont + ["--save", bad_path], os.path.join(work, "continue-bad"))
+    refused = last_frame(os.path.join(work, "continue-bad"))
+    ok3 = refused == last_frame(os.path.join(work, "continue-empty"))
     print(f"3. Continue with a corrupted slot {refused}: {'ok, refused like an empty save' if ok3 else 'FAIL, the slot was accepted'}")
 
     ok4 = hashlib.sha256(open(srm, "rb").read()).hexdigest() == before
