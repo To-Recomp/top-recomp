@@ -3,11 +3,16 @@
 //!
 //! ROM: `TOP_GBA_ROM`, else `gba_rom = "<path>"` in `config/local.toml`. Without a ROM the build still succeeds with
 //! an empty provider (everything runs on the interpreter). `TOP_GBA_MAX_BLOCKS` caps the number of lifted blocks.
+//!
+//! Which blocks: only those whose entry address a scripted interpreter run executed (`TOP_GBA_COVER`, else
+//! `config/gba-eu.cover`: runs of instruction addresses, no game bytes; see docs/gba.md). Lifting every discovered
+//! block (`TOP_GBA_COVER=all`) needs about 30 GB of RAM in rustc. A missing cover file lifts nothing.
 use std::path::{Path, PathBuf};
 
 fn rom_path() -> Option<PathBuf> {
     println!("cargo:rerun-if-env-changed=TOP_GBA_ROM");
     println!("cargo:rerun-if-env-changed=TOP_GBA_MAX_BLOCKS");
+    println!("cargo:rerun-if-env-changed=TOP_GBA_COVER");
     if let Ok(p) = std::env::var("TOP_GBA_ROM") {
         return Some(p.into());
     }
@@ -26,6 +31,12 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let mut opts = nds_lift::gen::Options::default();
     opts.max_blocks = std::env::var("TOP_GBA_MAX_BLOCKS").ok().and_then(|v| v.parse().ok());
+    let cover = std::env::var("TOP_GBA_COVER").unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/gba-eu.cover").display().to_string());
+    if cover != "all" {
+        println!("cargo:rerun-if-changed={cover}");
+        let text = std::fs::read_to_string(&cover).unwrap_or_default();
+        opts.only = Some(nds_lift::gen::parse_coverage(&text).expect("bad cover file"));
+    }
     match rom_path().and_then(|p| {
         println!("cargo:rerun-if-changed={}", p.display());
         std::fs::read(&p).ok()

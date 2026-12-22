@@ -13,7 +13,7 @@ CARGO_TARGET_DIR=/var/tmp/top-target nice -n 19 cargo build --release -j4 -p top
 
 `build.rs` lifts the player's ROM (`snes-lift` as a library, seeds from `config/sfc-jp.seeds`) into `OUT_DIR`; nothing generated is committed. Without a ROM the build still works and everything runs interpreted. A ROM that differs from the lifted one (another dump, a translation) matches none of the generated blocks (FNV-1a of each 4 KiB ROM page) and runs on the interpreter, so it stays correct. `--interp` forces the interpreter, `TOP_SFC_MAX_BLOCKS=N` lifts only the first N blocks, `TOP_SFC_SEEDS=file` replaces the seeds file. Headless runs never touch a save unless `--save FILE` is given.
 
-`top-sfc` takes the same flags as `snes-run` (`--headless --frames --script --dump-every --dump-from --dump-dir --wav --stats --poke --no-audio --scale --save`) plus `--interp`, `--verify N`, `--coverage FILE`. `--stats` prints how much of the run was lifted. Script format: `frame keys_hex` per line, held until the next line; keys B=8000 Y=4000 Select=2000 Start=1000 Up=0800 Down=0400 Left=0200 Right=0100 A=0080 X=0040 L=0020 R=0010. `tools/sfc_scripts.py DIR` writes the scripts used below (new game to the opening battle, Sound Mode, idle title, seeded random buttons).
+`top-sfc` takes the same flags as `snes-run` (`--headless --frames --script --dump-every --dump-from --dump-dir --wav --stats --poke --no-audio --scale --save`) plus `--interp`, `--verify N`, `--coverage FILE`. `--stats` prints how much of the run was lifted. Script format: `frame keys_hex` per line, held until the next line; keys B=8000 Y=4000 Select=2000 Start=1000 Up=0800 Down=0400 Left=0200 Right=0100 A=0080 X=0040 L=0020 R=0010. `tools/sfc_scripts.py DIR` writes the scripts used below (new game to the opening battle, Sound Mode, idle title, seeded random buttons, `field` = control of Cress in Toltus, `save`, `continue`).
 
 ## What gets lifted
 
@@ -22,17 +22,14 @@ Only ROM code, in blocks (straight-line runs ending at a control transfer, at mo
 ### Harvesting seeds
 
 ```sh
-# 1. interpreter runs that record every executed instruction start (any build, `--coverage` runs interpreted)
-python3 tools/sfc_scripts.py /var/tmp/sfc-scripts
-top-sfc "$ROM" --headless --frames 8000 --script /var/tmp/sfc-scripts/newgame.txt --coverage cov-newgame.txt
-top-sfc "$ROM" --headless --frames 6500 --script /var/tmp/sfc-scripts/sound.txt   --coverage cov-sound.txt
-top-sfc "$ROM" --headless --frames 3000 --script /var/tmp/sfc-scripts/title.txt   --coverage cov-title.txt
-# 2. add the entry points discovery does not reach (cargo run in the snes-core workspace)
-snes-lift harvest "$ROM" config/sfc-jp.seeds cov-*.txt > new.seeds && mv new.seeds config/sfc-jp.seeds
-# 3. rebuild
+# all coverage runs (interpreter, any build) plus the merge into the committed seeds, in one go:
+tools/sfc_harvest.sh /var/tmp/top-target/release/top-sfc "$ROM" /path/to/snes-lift /var/tmp/sfc-harvest   # `snes-lift`: cargo build --release -p snes-lift in snes-core
+cp /var/tmp/sfc-harvest/new.seeds config/sfc-jp.seeds   # then rebuild
 ```
 
-The committed seeds (5 406) come from those three scripts plus `random-7919`, `-15838`, `-23757`, `-31676` and `-12345`, each cut to 6000 frames, harvested from an empty seeds file. `random-987654321` was never harvested; it is the out-of-sample check below.
+The script runs `newgame`, `sound`, `title`, `field` (24000 frames, town with control), `save` and `continue` (with the save flag poked, see below) and `random-7919/-15838/-23757/-31676/-12345/-987654321` (20000 frames each) with `--coverage` and merges them into the committed seeds with `snes-lift harvest`. By hand it is `top-sfc "$ROM" --headless --frames N --script S --coverage cov.txt` per script and `snes-lift harvest "$ROM" config/sfc-jp.seeds cov-*.txt > new.seeds`.
+
+The committed seeds (6 907) are the earlier 5 406 (the three base scripts plus the five random scripts cut to 6000 frames) plus 1 500 reached by the longer random scripts, the field walk, and the save and continue screens. `random-424242` (20000 frames, never harvested) is the out-of-sample check below.
 
 ## Verification
 
@@ -72,3 +69,13 @@ This is a wine check of the engine only (no lifted code in `snes-run`). The real
 - MVN, MVP, WAI, STP, BRK, COP, WDM always run on the interpreter; code in WRAM is never lifted.
 - Seeds are specific to the `sfc-jp` dump; another dump is simply not lifted.
 - Only the NTSC ExHiROM Japanese dump was exercised.
+
+## Saving and continuing
+
+Save is greyed out away from save points; WRAM `$7E:137E` non-zero enables it (found with `snes-core`'s `probe` example, which pokes every WRAM byte a window of frames reads and reports which pokes change a screen region). This is a cheat to reach the state, not play. `tools/sfc_savetest.py PLAYER ROM WORK_DIR` pokes the flag, saves into slot 1 of a scratch `.srm`, restarts from it, picks Continue and checks: the 8 KiB file has slot data from `$100`; Continue shows the loaded field (Toltus, "トーティスの村") instead of the title; one flipped byte in slot 1 makes the game refuse the slot (checksummed by the game); loading leaves the `.srm` untouched. Lifted and interpreted runs write identical `.srm` files and equal frame hashes. Headless runs write the `.srm` once at the end (and only with `--save`); the window writes it whenever it changes and at exit.
+
+## Speed after the PPU work
+
+`snes-ppu` renders BG rows per 8-pixel run, skips empty layers and disabled windows, composites whole layers and builds the subscreen only where color math applies; a fuzz test compares it with the old per-pixel renderer (kept as a test oracle) on 3000 random scenes, and all hashes above are unchanged. CPU time of the same headless runs, before / after (loaded machine, noisy): newgame 8000 frames 13.0 s / 7.7 s, sound 6500 frames 14.6 s / 5.7 s, title 3000 frames 5.9 s / 3.0 s, random-12345 8000 frames 17.9 s / 8.5 s. About 20 % of what remains in headless runs is the frame hash itself. With the 6 907 seeds (22 550 blocks, 92 052 instructions) hashes still equal `--interp` on newgame, sound, title, random-12345/-987654321 (20000), field (24000), save, continue and the out-of-sample random-424242 (`1d3df1aa174e9c04`/`c09a5422c53731c5`, 98.91 % lifted); `--verify` finds 0 mismatches on all of them (7 to 17 million full compares each). Lifted share: 98.7 to 99.6 %.
+
+Windows: `snes-run.exe` and `top-sfc.exe` (`cargo xwin build`) under wine give the Linux hashes (`0dd2c6b8b0bda887`/`35598703d8b95288`, 1100 frames of newgame).

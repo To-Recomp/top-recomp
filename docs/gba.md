@@ -28,6 +28,9 @@ See the issue tracker. State at the time of writing is in the commit message of 
 - Audio mixer balance (PSG against Direct Sound) comes from memory, not measured against hardware.
 - Timing is approximate: ROM waitstates follow WAITCNT's first-access setting only (no prefetch buffer, no sequential-access distinction for ROM), so games run faster than on hardware in ROM-bound code.
 - The CPU slice is bounded by video events and timer overflows; IRQs are taken between instructions in the interpreter and between blocks (up to 64 instructions) in lifted code, so lifted and interpreted runs are not frame-for-frame identical.
+- Saving needs a save point: the field menu (Select) has Skill, Equip, Items, Strat, Form, Title, Cooking, Status, Custom, Sleep; Sleep is the GBA stop mode, not a save, and its Save entry is greyed away from save points. The flag behind it was not found yet, so the EEPROM save was not tested through the game.
+- Headless runs touch a save only with `--save`; `--poke FRAME:ADDR:VAL` writes work RAM, `--coverage FILE` records executed ROM runs (`tools/gba_scripts.py` writes the input scripts). `nds_lift::gen::Options::only` lifts only blocks whose entry a coverage run executed; the build.rs hook (`TOP_GBA_COVER`) exists but no cover file is committed yet, so the build lifts nothing by default.
+- `gba-run.exe` under wine gives the Linux hashes (`0dcd8111c918a47e`/`b17112c1f1561455`, 3000 frames).
 - Flash saves are not implemented (SRAM and EEPROM are); AN8P uses EEPROM.
 - Code copied to RAM at run time is not lifted (interpreter).
 - The full lift is 494 139 blocks, about 149 MB of Rust; `rustc` peaked near 30 GB of memory and took 7 minutes. A player-side prepare step needs the lifted code split or trimmed first.

@@ -8,6 +8,10 @@ Writes (one `frame keys_hex` per line, a mask holds until the next line):
   sound.txt     title -> Sound Mode (Down, Down, Start), a few songs, then random buttons without Start (6500 frames)
   title.txt     no input: intro, title, attract demo (3000 frames)
   random-<seed>.txt   seeded LCG button masks every 20 frames (any button, Start included)
+  save.txt      field.txt up to frame 14000, then X (menu), Right x3, Down (Save), A (slot 1): with the "may save" flag
+                poked (see docs/sfc.md) the game writes slot 1; run 15600 frames
+  continue.txt  Start, Start, Down (Continue), Start, A (slot 1), A (confirm), A: loads slot 1; run 2000 frames
+  field.txt     new game, then A every 30 frames: opening battle, cutscenes, control of Cress in Toltus from frame ~12000
 Press = 4 frames. Nothing here depends on the ROM.
 """
 import os
@@ -56,10 +60,22 @@ def main():
     newgame = [(850 + 40 * i, "START") for i in range(10)]
     newgame += [(1300, "RIGHT"), (1330, "A"), (1380, "LEFT"), (1400, "A"), (1440, "A"), (1480, "A")]
     newgame += [(f, "A") for f in range(1520, 2571, 30)]
+    field = [(850 + 40 * i, "START") for i in range(10)]
+    field += [(1300, "RIGHT"), (1330, "A"), (1380, "LEFT"), (1400, "A"), (1440, "A"), (1480, "A")]
+    field += [(f, "A") for f in range(1520, 40000, 30)]
+    save = [(f, "A") for f in range(1520, 14000, 30)]
+    save = field[:16] + save + [(15000, "X"), (15100, "RIGHT"), (15130, "RIGHT"), (15160, "RIGHT"), (15190, "DOWN"), (15240, "A"), (15400, "A")]
+    cont = [(850, "START"), (900, "START"), (1000, "DOWN"), (1050, "START"), (1150, "A"), (1250, "A"), (1350, "A"), (1450, "A")]
     sound = [(f, "START") for f in (850, 890, 930, 970, 1010)] + [(1100, "DOWN"), (1140, "DOWN"), (1180, "START")]
     prefix = taps(sound)
     with open(os.path.join(out, "newgame.txt"), "w") as f:
         f.write(taps(newgame))
+    with open(os.path.join(out, "field.txt"), "w") as f:
+        f.write(taps(field))
+    with open(os.path.join(out, "save.txt"), "w") as f:
+        f.write(taps(save))
+    with open(os.path.join(out, "continue.txt"), "w") as f:
+        f.write(taps(cont))
     with open(os.path.join(out, "sound.txt"), "w") as f:
         f.write(prefix + lcg_script(777, 6000, 1250, allow_start=False))
     with open(os.path.join(out, "title.txt"), "w") as f:

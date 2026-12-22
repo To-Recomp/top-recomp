@@ -1,5 +1,5 @@
 //! Tales of Phantasia (GBA) player: the engine of `nds-core` with the player's ROM lifted at build time.
-use gba_frontend::{run_headless, run_windowed, HeadlessOpts, WindowOpts};
+use gba_frontend::{run_headless, run_windowed, HeadlessOpts, Poke, WindowOpts};
 use nds_frontend::save::{load_save, save_path_for};
 use std::path::PathBuf;
 
@@ -8,7 +8,9 @@ mod lifted {
 }
 
 const USAGE: &str = "usage: top-gba <rom.gba> [--interp] [--headless] [--frames N] [--dump-every K] [--dump-from N] \
-[--verify N] [--dump-dir DIR] [--script FILE] [--wav FILE] [--stats] [--no-audio] [--scale N] [--save FILE]";
+[--verify N] [--dump-dir DIR] [--script FILE] [--wav FILE] [--stats] [--no-audio] [--scale N] [--save FILE] \
+[--coverage FILE] [--poke FRAME:ADDR:VAL]...\n\
+Headless runs touch a save only when --save names one; windowed play keeps <rom>.sav.";
 
 fn main() {
     if let Err(e) = real_main() {
@@ -45,6 +47,8 @@ fn real_main() -> Result<(), String> {
             }
             "--no-audio" => w.no_audio = true,
             "--scale" => w.scale = val("--scale")?.parse().map_err(|_| "bad --scale")?,
+            "--coverage" => h.coverage = Some(val("--coverage")?.into()),
+            "--poke" => h.pokes.push(Poke::parse(&val("--poke")?)?),
             "--save" => save = Some(val("--save")?.into()),
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -55,22 +59,30 @@ fn real_main() -> Result<(), String> {
         }
     }
     let rom = rom.ok_or(USAGE)?;
-    if h.dump_dir.is_some() || h.script.is_some() || h.wav.is_some() || frames_given {
+    if h.dump_dir.is_some() || h.script.is_some() || h.wav.is_some() || frames_given || h.coverage.is_some() {
         headless = true;
     }
+    if h.coverage.is_some() {
+        interp = true; // lifted code is not recorded
+    }
     let data = std::fs::read(&rom).map_err(|e| format!("{}: {e}", rom.display()))?;
-    let save_path = save.unwrap_or_else(|| save_path_for(&rom));
-    let mut gba = gba::Gba::new(data, load_save(&save_path));
+    // Headless runs are tests: they touch a save only when `--save` names one.
+    let save_path = match (save, headless) {
+        (Some(p), _) => Some(p),
+        (None, false) => Some(save_path_for(&rom)),
+        (None, true) => None,
+    };
+    let mut gba = gba::Gba::new(data, save_path.as_deref().and_then(load_save));
     if !interp {
         gba.set_code_provider(Box::new(lifted::Lifted::default()));
     }
     if headless {
-        h.save_path = Some(save_path);
+        h.save_path = save_path;
         run_headless(gba, h)?;
         Ok(())
     } else {
         w.title = "Tales of Phantasia".into();
-        w.save_path = Some(save_path);
+        w.save_path = save_path;
         run_windowed(gba, w)
     }
 }
