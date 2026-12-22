@@ -1,20 +1,24 @@
 name: Release
 
 # Pushing a tag vX.Y.Z (or vX.Y.Z-rc.N, published as a pre-release) builds the archives the To-Recomp launcher installs
-# (Linux .tar.gz, Windows .zip) and publishes both with SHA256SUMS in one GitHub release. workflow_dispatch builds them
-# without publishing. A pull request that touches the packaging does the same. Nothing here is run by hand or by an agent:
-# the owner pushes the tag.
+# (Linux .tar.gz, Windows .zip) and creates the GitHub release itself with both and SHA256SUMS. A pull request that touches
+# the packaging builds them without publishing.
 #
 # What an archive holds (scripts/package.sh): the code to prepare the game on the player's machine, the prebuilt
 # interpreter-only players (generic: no ROM was configured, so no game byte is inside), the engine sources the build needs
 # and the docs. Never a ROM, a disc, generated code or a save.
 #
-# The players are built from the private repositories snes-core and nds-core: the secret TOP_RECOMP_ENGINE_TOKEN (see
-# docs/product.md, "CI") is required. A tag build without it FAILS; a pull request or manual build without it is skipped.
+# Release notes are generated from the Conventional Commits since the previous tag (convco changelog); the version is never
+# computed here: it is the tag (created from `convco version --bump`). workflow_dispatch is a dry run: it builds and uploads
+# the archives and the notes as artifacts and creates no tag and no release; its `version` input only labels the archives.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Label of the archives of this dry run (no tag, no release is created)"
+        default: "0.0.0-dryrun"
   pull_request:
     paths:
       - ".github/workflows/release.yml"
@@ -46,75 +50,53 @@ jobs:
             runner: ubuntu-22.04
           - os: windows
             runner: windows-latest
-    env:
-      ENGINE_TOKEN: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
     defaults:
       run:
         shell: bash
     steps:
-      - name: Engine access
-        id: engines
-        run: |
-          if [ -n "$ENGINE_TOKEN" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          elif [ "$GITHUB_REF_TYPE" = tag ]; then
-            echo "::error title=release impossible::TOP_RECOMP_ENGINE_TOKEN is not set: the private repositories snes-core and nds-core cannot be checked out. docs/product.md, section CI."
-            exit 1
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=archive skipped::TOP_RECOMP_ENGINE_TOKEN is not set (or this run comes from a fork): nothing was built. docs/product.md, section CI."
-          fi
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           path: top/top-recomp
           fetch-depth: 0
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: To-Recomp/snes-core
-          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
           path: snes-core
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: To-Recomp/nds-core
-          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
           path: nds-core
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: To-Recomp/ps2recomp
           path: top/ps2recomp
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/setup-python@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Version
-        if: steps.engines.outputs.available == 'true'
         id: version
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-ci.${GITHUB_SHA::7}"; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"
+          elif [ -n "${{ inputs.version }}" ]; then v="${{ inputs.version }}"
+          else v="0.0.0-ci.${GITHUB_SHA::7}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
       # No ROM is configured (TOP_*_ROM unset, no config/local.toml in a fresh checkout): the players are interpreter-only and
       # run any dump. The lifted players are built on the player's machine from their own image.
       - name: Build the generic players
-        if: steps.engines.outputs.available == 'true'
         working-directory: top/top-recomp
         run: |
           test ! -e config/local.toml
           cargo build --release -j4 -p top-sfc -p top-gba
 
       - name: Python for Windows players who have none
-        if: steps.engines.outputs.available == 'true' && matrix.os == 'windows'
+        if: matrix.os == 'windows'
         run: |
           curl -sSfL -o "$RUNNER_TEMP/python-embed.zip" "https://www.python.org/ftp/python/$PYTHON_EMBED_VERSION/python-$PYTHON_EMBED_VERSION-embed-amd64.zip"
           echo "$PYTHON_EMBED_SHA256  $RUNNER_TEMP/python-embed.zip" | sha256sum -c -
 
       - name: Package
-        if: steps.engines.outputs.available == 'true'
         working-directory: top/top-recomp
         run: |
           embed=()
@@ -123,7 +105,6 @@ jobs:
             --players target/release --snes-core ../../snes-core --nds-core ../../nds-core --ps2recomp ../ps2recomp "${embed[@]}"
 
       - name: Check the archive
-        if: steps.engines.outputs.available == 'true'
         run: |
           cd dist
           sha256sum -c SHA256SUMS
@@ -156,30 +137,54 @@ jobs:
             echo "game-derived file in the archive"; exit 1
           fi
 
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: top-recomp-${{ matrix.os }}
           path: |
             dist/top-recomp-*
           retention-days: 7
 
+  # Release notes from the Conventional Commits since the previous tag. convco reads the tags itself; the section of the
+  # tagged version is the commits between the previous tag and this one. On a dry run (no tag) it is the "Unreleased" section.
+  notes:
+    runs-on: ubuntu-22.04
+    env:
+      CONVCO_VERSION: "0.7.2"
+      CONVCO_SHA256: "a34797bb6867d3444cce9466c96d49abea4cecd02cac12dce218b637570fd0d4"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: convco
+        run: |
+          f="convco-v$CONVCO_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$f" "https://github.com/convco/convco/releases/download/v$CONVCO_VERSION/$f"
+          echo "$CONVCO_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          echo "CONVCO=$RUNNER_TEMP/convco-v$CONVCO_VERSION-x86_64-unknown-linux-musl/convco" >> "$GITHUB_ENV"
+      - name: Notes
+        run: |
+          "$CONVCO" changelog --max-versions 1 --no-wrap | tail -n +2 > notes.md
+          [ -s notes.md ] || { echo "no release notes were generated"; exit 1; }
+          cat notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes.md
+          retention-days: 7
+
   # One SHA256SUMS for both archives, assembled on every build so that publishing has nothing left to get wrong.
   assets:
-    needs: archive
+    needs: [archive, notes]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/download-artifact@v8
-        id: dl
-        continue-on-error: true
         with:
           pattern: top-recomp-*
           merge-multiple: true
           path: dist
       - name: Assemble
-        id: assemble
         run: |
-          if [ ! -d dist ]; then echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::no archive was built (see the archive job)"; exit 0; fi
           cd dist
           [ "$(ls top-recomp-*-linux-x86_64.tar.gz | wc -l)" = 1 ] || { echo "expected exactly one Linux archive"; exit 1; }
           [ "$(ls top-recomp-*-windows-x86_64.zip | wc -l)" = 1 ] || { echo "expected exactly one Windows archive"; exit 1; }
@@ -187,14 +192,13 @@ jobs:
           sha256sum top-recomp-* > SHA256SUMS
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
-          echo "present=true" >> "$GITHUB_OUTPUT"
-      - if: steps.assemble.outputs.present == 'true'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: release-assets
           path: dist/*
           retention-days: 7
 
+  # Only a pushed tag publishes; the tag already exists (made from `convco version --bump`), this job never creates one.
   publish:
     if: github.ref_type == 'tag'
     needs: assets
@@ -206,10 +210,14 @@ jobs:
         with:
           name: release-assets
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: notes
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags=(--verify-tag --generate-notes)
+          flags=(--verify-tag --notes-file notes/notes.md)
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "top-recomp $GITHUB_REF_NAME" "${flags[@]}" dist/*
