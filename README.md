@@ -67,9 +67,9 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 ## Known limits
 
 - All `alpha`: the stretch each row above names is what was seen working; past it nothing was checked. No release has been played to the ending.
-- **Windows**: the players and the PlayStation build were verified under wine and by cross-compilation only, and the archives are built by CI on Windows runners; a first run on real Windows hardware is still to do. macOS is not built.
+- **Windows**: the players and the PlayStation build were verified under wine and by cross-compilation, and the entry point (`top.ps1`, `top.cmd`) runs on a real Windows runner in CI; a first play on a real Windows machine is still to do. macOS is not built.
 - **Sound and controllers**: checked by capturing the audio output and by a virtual pad where the platform has them (`docs/`); no one has listened to or played the result for long. Treat feel, timing and audio quality as unverified.
-- **PSP**: no movies yet beyond what the logs show, and the Full Voice Edition's voices are not checked; the first save point is after the first map, so save data is implemented but not exercised (`docs/psp.md`). Encrypted executables are never read.
+- **PSP**: the opening movie plays; the Full Voice Edition's voices are not checked; the first save point is after the first map, so save data is implemented but not exercised (`docs/psp.md`). Encrypted executables are never read.
 - **PlayStation**: the first walkable map is reached; the exit of Toltus on foot, player-driven battles, mini-games, CD-DA and XA voices are not verified (`docs/ps1.md`).
 - **Game Boy Advance**: Flash saves are not implemented (the Europe dump uses EEPROM); code copied to RAM at run time (the mixer) always runs interpreted (`docs/gba.md`). Japan and USA have no lifted build.
 - **Super Famicom**: indirect-jump targets nobody seeded run interpreted; only the NTSC Japanese dump was exercised (`docs/sfc.md`).

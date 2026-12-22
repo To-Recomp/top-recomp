@@ -38,6 +38,8 @@ Data folder: `--data`, else `$RECOMPLAUNCHER_DATA`, else `$TOP_DATA`, else `~/.l
 | PlayStation | Builds `ps1-gen` from `ps2recomp`, expands the packed overlays of `DAT/DATA.BIN`, generates C++ from the disc, compiles it with the runtime into `top-game` | cmake 3.20+, a C++17 compiler (g++/clang++; Visual Studio Build Tools with "Desktop development with C++" on Windows), the `ps2recomp` sources (`engine/ps2recomp` of an archive), network once for SDL2 unless it is installed, about 6 GiB of scratch space, 4 GiB of memory |
 | PSP | Builds `psp-gen`, generates C++ from `PSP_GAME/SYSDIR/BOOT.BIN` of the image, compiles it | Same as PlayStation |
 
+Measured on the maintainer's machine (16 threads, ccache warm, cold build directory, `--jobs 4`): SFC lifted 3 min, GBA Europe lifted 3 min 45 s, PlayStation 1 min 56 s, PSP 2 min 43 s; the bundled-player path takes a second. Run `top prepare` on a laptop and expect several times that.
+
 So: **PlayStation and PSP need a C++ toolchain on the player's machine** (the game's code is generated C++ that must be
 compiled); SFC and GBA need a Rust toolchain only to get the lifted build, not to play. No bundled compiler exists yet;
 `top doctor` is the check, and it names what to install. Retail *Narikiri Dungeon X* (a different game) needs a decrypted
