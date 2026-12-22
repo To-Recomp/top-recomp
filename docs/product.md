@@ -45,6 +45,8 @@ compiled); SFC and GBA need a Rust toolchain only to get the lifted build, not t
 `top doctor` is the check, and it names what to install. Retail *Narikiri Dungeon X* (a different game) needs a decrypted
 executable supplied by the player (`--module-file`); this repository never decrypts anything.
 
+On Linux the prebuilt SFC/GBA players link the system's `libudev` (gamepads) and ALSA (audio) dynamically; any desktop distribution has them. They open windows through X11 or Wayland libraries loaded at run time.
+
 ## Launcher
 
 `packaging/recomplauncher.json` (copied to the archive root) is the manifest of the To-Recomp launcher: one input (`game`: `.sfc`
