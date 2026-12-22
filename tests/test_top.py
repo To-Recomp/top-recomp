@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -140,3 +141,12 @@ def test_doctor_reports_every_platform_on_this_machine(tmp_path, capsys):
     out = capsys.readouterr().out
     for name in top.PLATFORM_NAMES.values():
         assert name in out
+
+
+def test_redirected_output_is_utf8_even_on_a_legacy_code_page(monkeypatch):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", out)
+    top.utf8_streams()
+    top.say("title: テイルズ オブ ファンタジア")
+    out.flush()
+    assert out.buffer.getvalue().decode("utf-8") == "title: テイルズ オブ ファンタジア\n"
