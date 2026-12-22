@@ -82,7 +82,7 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 - `ps1/`, `psp/`: three-line mains linked with `ps1rt` / `psprt` of `ps2recomp`; the code is generated from the image by `top prepare`.
 - `tools/window_test.py sfc|gba PLAYER ROM WORK_DIR`: acceptance test of the windowed players on a desktop (window size and pacing, keyboard and virtual gamepad, fullscreen, sound captured from a PipeWire null sink and compared with the emulated samples, save and Continue through the window, the Windows exe under wine); `tools/winlib.py` holds its helpers. Controls, options and results are in `docs/sfc.md` and `docs/gba.md`.
 - `tools/top.py` (`scripts/top`): the entry point. `tools/dump_identify.py dumps.toml <file-or-folder>...`: reads the header of a ROM or disc image, hashes it and matches it against `dumps.toml` (read-only). `tools/check_docs.py`: links, paths, status and manifest consistency. `tools/synth_rom.py`: tiny synthetic ROMs for smoke tests.
-- `python3 -m pytest tests`. CI: `.github/workflows/ci.yml` (Linux and Windows), packaging: `scripts/package.sh`, `.github/workflows/release.yml`. Engines: `snes-core`, `nds-core` (branch `gba`) and `ps2recomp`, see `docs/adr/`. Per-platform findings and the order of work: `docs/platforms.md`.
+- `python3 -m pytest tests`. CI: `.github/workflows/ci.yml` (Linux and Windows), packaging: `scripts/package.sh`, `.github/workflows/release.yml`. Engines: `snes-core`, `nds-core` and `ps2recomp`, see `docs/adr/`. Per-platform findings and the order of work: `docs/platforms.md`.
 
 ## AI assistance
 
