@@ -17,3 +17,9 @@ ADR 0001 planned a new ARM front end. `nds-core` (the owner's DS engine for the 
 
 - The GBA engine lives in `To-Recomp/nds-core` (moved from the owner's account), branch `gba`. `top-recomp` still depends on it by relative path (`../../../nds-core`), so building needs that sibling checkout. CI needs either a checkout step for `nds-core` (private repo, token) or a git dependency once the branch is merged.
 - Other GBA games reuse everything; per-game facts stay in the game repository.
+
+## Update: coverage-driven lift, exact lifted code, cover file committed
+
+- Lifting every discovered block (494 139) needs about 30 GB in `rustc`. `top-gba` lifts only blocks whose entry address a scripted interpreter run executed; `config/gba-eu.cover` (runs of instruction addresses, no game bytes) is committed like the SFC seeds (ADR 0003): addresses and modes are per-game facts, not game data. A harvest (`tools/gba_harvest.sh`) only adds to it.
+- Lifted GBA blocks return between two instructions whenever the interpreter would leave its loop or take an interrupt (`Mem::must_yield`), so lifted and interpreted runs have identical frame and audio hashes (`docs/gba.md`). This replaces the earlier "IRQs between blocks" approximation.
+- EEPROM request prefixes are `11` (read) and `10` (write); chip size comes from the first request's DMA length.

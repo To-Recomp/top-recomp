@@ -1,0 +1,49 @@
+#!/bin/bash
+# Acceptance run of the lifted GBA player: every script runs lifted and with --interp, frame and audio hashes must be
+# identical; --verify additionally replays every N-th recompiled block on the interpreter and compares CPU, memory and cycles.
+#
+# usage: tools/gba_verify.sh PLAYER ROM WORK_DIR
+#   PLAYER    `top-gba` built with the ROM lifted (see scripts/prepare-gba.sh)
+#   ROM       the EU dump (AN8P)
+#   WORK_DIR  scratch directory (scripts, a scratch save, the table), never next to the ROM
+# Prints one line per script: frames, hashes, lifted share of CPU cycles and fps of both runs; exits 1 on any mismatch.
+set -uo pipefail
+[ $# -eq 3 ] || { sed -n '2,9p' "$0" | cut -c3-; exit 2; }
+BIN=$1 ROM=$2 W=$3
+HERE=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$W"
+python3 "$HERE/gba_scripts.py" "$W/scripts"
+bad=0
+SAVE="$W/verify.sav"
+rm -f "$SAVE"
+nice -n 19 "$BIN" "$ROM" --headless --frames 35100 --script "$W/scripts/save.txt" --save "$SAVE" > /dev/null
+hash_of() { sed -n 's/^frames=[0-9]* fb_hash=\([0-9a-f]*\) audio_hash=\([0-9a-f]*\)$/\1 \2/p'; }
+fps_of() { sed -n 's/.*(\([0-9.]*\) fps).*/\1/p'; }
+share_of() { sed -n 's/^lifted: \([0-9.]*\) %.*/\1/p'; }
+run() { # name frames script [extra args]
+    local name=$1 frames=$2 script=$3
+    shift 3
+    local lo io
+    lo=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$W/scripts/$script" --stats "$@" 2>&1)
+    io=$(nice -n 19 "$BIN" "$ROM" --interp --headless --frames "$frames" --script "$W/scripts/$script" --stats "$@" 2>&1)
+    local hl hi
+    hl=$(echo "$lo" | hash_of) hi=$(echo "$io" | hash_of)
+    local verdict=ok
+    [ -n "$hl" ] && [ "$hl" = "$hi" ] || { verdict=MISMATCH; bad=1; }
+    printf '%-14s %6s frames  fb/audio %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s\n' "$name" "$frames" "$hl" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict"
+}
+run journey 38912 journey.txt
+run newgame 26000 newgame.txt
+for n in 1 2 3 4; do run "lang-$n" 12000 "lang-$n.txt"; done
+run save 35100 save.txt
+run continue 10500 continue.txt --save "$SAVE"
+for seed in 7919 15838 23757 12345 424242; do run "random-$seed" 20000 "random-$seed.txt"; done
+# --verify clones and hashes the whole machine per checked block: a few thousand frames at a dense sampling, whole scripts sparsely.
+for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "random-424242 20000 4001 random-424242.txt"; do
+    read -r name frames every script <<< "$spec"
+    out=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$W/scripts/$script" --verify "$every" 2>&1 | grep '^verify:')
+    echo "verify $every: $name ($frames frames) -> $out"
+    echo "$out" | grep -q ' 0 mismatches' || bad=1
+done
+[ $bad = 0 ] && echo PASS || echo FAIL
+exit $bad
