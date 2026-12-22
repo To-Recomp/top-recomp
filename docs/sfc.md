@@ -15,6 +15,41 @@ CARGO_TARGET_DIR=/var/tmp/top-target nice -n 19 cargo build --release -j4 -p top
 
 `top-sfc` takes the same flags as `snes-run` (`--headless --frames --script --dump-every --dump-from --dump-dir --wav --stats --poke --no-audio --scale --save`) plus `--interp`, `--verify N`, `--coverage FILE`. `--stats` prints how much of the run was lifted. Script format: `frame keys_hex` per line, held until the next line; keys B=8000 Y=4000 Select=2000 Start=1000 Up=0800 Down=0400 Left=0200 Right=0100 A=0080 X=0040 L=0020 R=0010. `tools/sfc_scripts.py DIR` writes the scripts used below (new game to the opening battle, Sound Mode, idle title, seeded random buttons, `field` = control of Cress in Toltus, `save`, `continue`).
 
+## Playing: window, controls, sound, saves
+
+```sh
+top-sfc "<rom>.sfc"                       # window, 3x (768x672), sound, keyboard and gamepad
+top-sfc "<rom>.sfc" --scale 2 --fullscreen --no-audio --stats
+```
+
+| | |
+| --- | --- |
+| Keyboard | arrows = D-pad, Z = B, X = A, A = Y, S = X, Q = L, W = R, Enter = Start, Right Shift = Select |
+| Gamepad (any pad the OS reports: Xbox, PlayStation, Switch, generic evdev/XInput) | D-pad or left stick = D-pad; bottom button = B, right = A, left = Y, top = X; shoulders = L/R; Start/Select |
+| Window | F11 or Alt+Enter: fullscreen on/off; resizing scales the picture by the largest whole factor that fits, centred (square pixels, no smoothing); closing the window quits; Tab held = 4x speed (silent) |
+| Options | `--scale N` (initial size), `--fullscreen`, `--no-audio`, `--speed X` (1 = real time, 0 = as fast as possible, no sound), `--stats` (every 2 s: fps, longest frame interval, audio queue, underruns), `--save FILE` |
+| Save | battery RAM goes to `<rom>.srm` next to the ROM (`Tales of Phantasia (Japan).srm`), written as soon as the game writes it, read at start; `--save FILE` chooses another file |
+| Config file | none at run time: everything is a command-line option. `config/local.toml` (`sfc_rom = ...`) only tells the *build* which ROM to lift |
+
+Windows (`top-sfc.exe`) takes the same options; the gamepad goes through XInput/Windows.Gaming.Input (gilrs), sound through WASAPI (cpal).
+
+**Pacing.** The window runs on a timer at the console's 60.0988 Hz (no busy loop: about 15 % of one core while playing on the loaded test machine; there is no vsync switch, the frame time comes from the system clock). The emulated time of a frame is counted in video frames: a long DMA during forced blank spans more than one, and the player waits for all of them, so a title screen that loads graphics does not run ahead of the sound. **Sound.** The emulator makes 32 000 Hz stereo; the sound card runs on its own clock, so the player keeps the queue near 60 ms (about 3.5 frames) by changing the resampling ratio by at most 0.5 % (inaudible) instead of dropping or repeating audio; the queue is pre-filled before the first sample. `--stats` shows the queue and the count of underrun and dropped frames. Total latency is the queue (30-90 ms seen) plus the device period (25 ms on PipeWire).
+
+`--window` opens the window even with `--script`, `--frames`, `--wav` or `--poke`: the script then replaces keyboard and pad, `--frames N` closes the window after N frames, `--wav FILE` records exactly the samples handed to the sound device (equal, byte for byte, to the headless WAV of the same script) and `--save` must be given to touch a save. That makes the window path testable from scripts.
+
+### Window acceptance (`tools/window_test.py`)
+
+`tools/window_test.py sfc PLAYER ROM WORK_DIR` drives the real window of this machine (X11 / XWayland, `WAYLAND_DISPLAY` unset), a virtual Xbox-style pad created through `/dev/uinput`, a PipeWire null sink (the sound never reaches the speakers) and analyses what it captured; `--only window,audio,save,wine`. Results on the Linux desktop (loaded machine, `top-sfc` release, lifted):
+
+- Window: opens at 768x672; 60.101 Hz mean over 10 x 2 s (min 60.07, max 60.13; longest frame interval 22 ms); 16 % of one core; no underrun, no dropped audio; Down/Up by keyboard, by pad D-pad and by pad stick each move the title-menu cursor; resize to 552x478 gives factor 2, F11 gives 3440x1440 (factor 6), F11 again restores; the picture is pixel-identical at each size; closing through the window manager exits with code 0 and no panic.
+- Audio (2 900 frames of title, Sound Mode and songs, 48 s): lifted, `--interp` and the window produce the same audio hash and the window's WAV equals the headless WAV; the device capture is 45.7 s, spectrogram correlation 0.969-1.000 against the source per 5 s slice, level ratio 0.998-0.999, dominant frequencies 109, 219, 164, 54 and 2573 Hz in both, no dropout, no click, lag against emulated time stays within 13 ms after the first slice (the queue breathes between 30 and 90 ms).
+- Save: the scripted save run (slot 1, "may save" flag poked, see below) in the window writes the 8 KiB `.srm`, closing the window exits 0, a second window run with Continue shows the loaded Toltus field (the picture equals the headless Continue) and leaves the file untouched.
+- Windows build under wine: see below.
+
+### Bug found by this test (fixed in `snes-core`)
+
+The first capture showed the audio queue growing without bound (0.6 % more audio than real time): the pacing assumed every `run_frame` is one video frame, but a long DMA in forced blank (the game loads tens of KiB while the screen is off) spans two or three, which the player did not wait for. Pacing now counts the frames of emulated time, and the stream no longer drifts.
+
 ## What gets lifted
 
 Only ROM code, in blocks (straight-line runs ending at a control transfer, at most 48 instructions) keyed by address and by the M/X/E state. Jump tables and other indirect transfers cannot be resolved statically, so the entry points behind them are seeds: `config/sfc-jp.seeds` holds `addr e m x` lines, addresses and modes only. Discovery also starts from the ROM's six vectors. Code that is not lifted (indirect-jump targets nobody seeded, WRAM code, MVN/MVP/WAI loops) runs on the interpreter and re-enters lifted code at the next known block.
@@ -61,6 +96,8 @@ wine snes-run.exe "<rom>.sfc" --headless --frames 1100 --script newgame.txt
 ```
 
 This is a wine check of the engine only (no lifted code in `snes-run`). The real Windows machine `win` was offline and has not been tested.
+
+`top-sfc.exe` (`cargo xwin build --release --target x86_64-pc-windows-msvc -p top-sfc`, the ROM lifted by the host build script) runs under wine in a virtual desktop (`wine explorer /desktop=toptest,768x672 top-sfc.exe "Z:\path\rom.sfc"`): the window opens and renders the intro, title and attract battle, sound reaches the device, and a scripted window run (`--window --script sound.txt --frames 2900 --wav`) writes the same samples as the Linux window (`3ce4d86253bf9751`). `tools/window_test.py sfc top-sfc.exe ROM DIR --only wine` repeats it.
 
 ## Known limits
 

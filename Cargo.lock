@@ -621,6 +621,7 @@ name = "gba-frontend"
 version = "0.1.0"
 dependencies = [
  "gba",
+ "gilrs",
  "nds-frontend",
  "png",
  "softbuffer",
@@ -1807,6 +1808,7 @@ name = "snes-frontend"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "gilrs",
  "png",
  "snes",
  "softbuffer",

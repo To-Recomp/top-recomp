@@ -17,6 +17,37 @@ TOP_GBA_ROM="/path/to/Tales of Phantasia (Europe) (En,Fr,De,Es,It).gba" CARGO_TA
 
 Input script: one `frame keys_hex` per line (hardware key bits: A=1 B=2 Select=4 Start=8 Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200); the mask holds until the next line, `#` starts a comment. `tools/gba_scripts.py DIR` writes the scripts used below.
 
+## Playing: window, controls, sound, saves
+
+```sh
+top-gba "<rom>.gba"                       # window, 4x (960x640), sound, keyboard and gamepad
+top-gba "<rom>.gba" --scale 3 --fullscreen --no-audio --stats
+```
+
+| | |
+| --- | --- |
+| Keyboard | arrows = D-pad, Z = A, X = B, A = L, S = R, Enter = Start, Backspace or Right Shift = Select |
+| Gamepad (any pad the OS reports: Xbox, PlayStation, Switch, generic evdev/XInput) | D-pad or left stick = D-pad; right button = A, bottom = B; shoulders = L/R; Start/Select |
+| Window | F11 or Alt+Enter: fullscreen on/off; resizing scales the picture by the largest whole factor that fits, centred (no smoothing); closing the window quits; Tab held = 4x speed (silent) |
+| Options | `--scale N` (initial size), `--fullscreen`, `--no-audio`, `--speed X` (1 = real time, 0 = as fast as possible, no sound), `--stats` (every 2 s: fps, longest frame interval, audio queue, underruns), `--save FILE`, `--interp` |
+| Save | the EEPROM goes to `<rom>.sav` next to the ROM (`Tales of Phantasia (Europe) (En,Fr,De,Es,It).sav`), 8 KiB, written within the frame the game writes it, read at start; `--save FILE` chooses another file |
+| Config file | none at run time: everything is a command-line option. `config/local.toml` (`gba_rom = ...`) or `TOP_GBA_ROM` only tell the *build* which ROM to lift |
+
+Windows (`top-gba.exe`) takes the same options; the gamepad goes through XInput/Windows.Gaming.Input (gilrs), sound through WASAPI (cpal).
+
+**Pacing and sound.** A timer at 59.7275 Hz (16 777 216 / 280 896), no busy loop (about 15 % of one core while playing on the loaded test machine; no vsync switch). The APU makes 32 768 Hz stereo, 548.6 samples a frame (checked: 548.57 over 3 000 frames); the player keeps the queue near 60 ms by changing the resampling ratio by at most 0.5 % instead of dropping or repeating audio, and pre-fills it before the first sample. `--stats` shows queue, underruns and dropped frames; latency = queue (30-90 ms seen) + device period (25 ms on PipeWire).
+
+`--window` opens the window even with `--script`, `--frames`, `--wav` or `--poke`: the script replaces keyboard and pad, `--frames N` closes the window after N frames, `--wav FILE` records exactly the samples handed to the sound device (equal to the headless WAV of the same script), `--save` must be given to touch a save. `--window` excludes `--headless`, `--coverage`, `--hash-log`, `--slice-log`, `--verify`.
+
+### Window acceptance (`tools/window_test.py`)
+
+`tools/window_test.py gba PLAYER ROM WORK_DIR` (X11 / XWayland, a virtual Xbox-style pad through `/dev/uinput`, a PipeWire null sink; `--only window,audio,save,wine`). Results on the Linux desktop (loaded machine, `top-gba` release, lifted):
+
+- Window: opens at 960x640; 59.722 Hz mean over 10 x 2 s (min 59.67, max 59.82); 16 % of one core; no underrun, no dropped audio; Down/Up by keyboard, by pad D-pad and by pad stick each move the language-menu cursor; resize to 520x350 gives factor 2, F11 gives 3440x1440 (factor 9), F11 again restores; the picture is pixel-identical at each size; closing exits 0, no panic.
+- Audio (2 400 frames of language menu, intro and its music, 40 s): lifted, `--interp` and the window give the same audio hash and the window's WAV equals the headless WAV; the device capture has spectrogram correlation 0.996-0.999 per 5 s slice against the source, level ratio 0.999-1.000, dominant frequencies 110, 239, 1316, 330 and 220 Hz in both, no dropout, no click, lag against emulated time within 2 ms.
+- Save: the scripted journey in the window (35 112 frames at unlimited speed) saves Data 1 into the 8 KiB `.sav`, closing the window exits 0, a second window run picks Continue and shows the loaded world map (equal to the headless Continue), file untouched.
+- Windows build under wine: see below.
+
 ## The cover file
 
 `config/gba-eu.cover` holds runs of executed instruction addresses (`first last a|t`, ARM or Thumb, hex): addresses only, no game bytes. It is committed, like the SFC seeds (`config/sfc-jp.seeds`, ADR 0003), and is specific to the `gba-eu` dump. It can only name code the harvest scripts reached; everything else runs on the interpreter.
@@ -80,7 +111,9 @@ Chip size is learned like on hardware from the first request the game sends: DMA
 
 Lifting the committed cover (10 809 blocks, 7 MB of Rust): `cargo build --release -j4 -p top-gba` from a clean target directory takes about 1 minute of wall time with a warm dependency cache (49 s for the Windows cross build) and `rustc` peaks at 3.1 GB (`/usr/bin/time -v`).
 
-`top-gba.exe` (`cargo xwin build --release --target x86_64-pc-windows-msvc -p top-gba`, the ROM lifted by the host build script) under wine, headless, 6 000 frames of the journey: `fb_hash=6f4b162b6d712b1f audio_hash=25372fd5f620c953`, the Linux hashes (lifted and `--interp`). A real Windows machine and the window, sound and pad were not tested.
+`top-gba.exe` (`cargo xwin build --release --target x86_64-pc-windows-msvc -p top-gba`, the ROM lifted by the host build script) under wine, headless, 6 000 frames of the journey: `fb_hash=6f4b162b6d712b1f audio_hash=25372fd5f620c953`, the Linux hashes (lifted and `--interp`). A real Windows machine and a real pad on Windows were not tested.
+
+The window under wine (`wine explorer /desktop=toptest,960x640 top-gba.exe "Z:\path\rom.gba"`): the language menu renders, and a scripted window run (`--window --script newgame.txt --frames 2400 --wav`) writes the same samples as the Linux window (`8f5b88fe1d9cb4c4`) with the sound reaching the device. `tools/window_test.py gba top-gba.exe ROM DIR --only wine` repeats it.
 
 ## Japan and USA (`gba-jp`, `gba-us`)
 

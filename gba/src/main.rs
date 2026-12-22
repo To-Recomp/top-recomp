@@ -1,5 +1,5 @@
 //! Tales of Phantasia (GBA) player: the engine of `nds-core` with the player's ROM lifted at build time.
-use gba_frontend::{run_headless, run_windowed, HeadlessOpts, Poke, WindowOpts};
+use gba_frontend::{run_headless, run_windowed, HeadlessOpts, Poke, Script, WindowOpts};
 use nds_frontend::save::{load_save, save_path_for};
 use std::path::PathBuf;
 
@@ -8,9 +8,11 @@ mod lifted {
 }
 
 const USAGE: &str = "usage: top-gba <rom.gba> [--interp] [--headless] [--frames N] [--dump-every K] [--dump-from N] \
-[--verify N] [--dump-dir DIR] [--script FILE] [--wav FILE] [--stats] [--no-audio] [--scale N] [--save FILE] \
+[--verify N] [--dump-dir DIR] [--script FILE] [--wav FILE] [--stats] [--no-audio] [--scale N] [--fullscreen] [--window] [--speed X] [--save FILE] \
 [--coverage FILE] [--hash-log FILE] [--slice-log FILE] [--poke FRAME:ADDR:VAL]...\n\
-Headless runs touch a save only when --save names one; windowed play keeps <rom>.sav.";
+Headless and scripted runs touch a save only when --save names one; windowed play keeps <rom>.sav.\n\
+--window opens the window even with --script/--frames/--wav/--poke: the script replaces keyboard and pad, --frames closes the window,\n\
+--wav records what is sent to the sound device. Window: F11 or Alt+Enter toggles fullscreen, Tab held = 4x speed; --speed X sets the speed (1 = real time, 0 = unlimited, no sound).";
 
 fn main() {
     if let Err(e) = real_main() {
@@ -22,7 +24,7 @@ fn main() {
 fn real_main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut rom: Option<PathBuf> = None;
-    let (mut headless, mut interp, mut frames_given) = (false, false, false);
+    let (mut headless, mut interp, mut frames_given, mut window) = (false, false, false, false);
     let mut h = HeadlessOpts { frames: 600, ..Default::default() };
     let mut w = WindowOpts::default();
     let mut save: Option<PathBuf> = None;
@@ -30,6 +32,9 @@ fn real_main() -> Result<(), String> {
         let mut val = |n: &str| args.next().ok_or(format!("{n} needs a value\n{USAGE}"));
         match a.as_str() {
             "--headless" => headless = true,
+            "--window" => window = true,
+            "--fullscreen" => w.fullscreen = true,
+            "--speed" => w.speed = val("--speed")?.parse().ok().filter(|s: &f64| *s >= 0.0 && s.is_finite()).ok_or("bad --speed")?,
             "--interp" => interp = true,
             "--verify" => h.verify_every = val("--verify")?.parse().map_err(|_| "bad --verify")?,
             "--frames" => {
@@ -61,15 +66,20 @@ fn real_main() -> Result<(), String> {
         }
     }
     let rom = rom.ok_or(USAGE)?;
-    if h.dump_dir.is_some() || h.script.is_some() || h.wav.is_some() || frames_given || h.coverage.is_some() || h.hash_log.is_some() || h.slice_log.is_some() {
+    if window {
+        if headless || h.dump_dir.is_some() || h.coverage.is_some() || h.hash_log.is_some() || h.slice_log.is_some() || h.verify_every > 0 {
+            return Err(format!("--window excludes --headless, --dump-dir, --coverage, --hash-log, --slice-log and --verify\n{USAGE}"));
+        }
+    } else if h.dump_dir.is_some() || h.script.is_some() || h.wav.is_some() || frames_given || h.coverage.is_some() || h.hash_log.is_some() || h.slice_log.is_some() {
         headless = true;
     }
     if h.coverage.is_some() {
         interp = true; // lifted code is not recorded
     }
     let data = std::fs::read(&rom).map_err(|e| format!("{}: {e}", rom.display()))?;
-    // Headless runs are tests: they touch a save only when `--save` names one.
-    let save_path = match (save, headless) {
+    // Headless and scripted runs are tests: they touch a save only when `--save` names one.
+    let test_run = headless || (window && (h.script.is_some() || !h.pokes.is_empty()));
+    let save_path = match (save, test_run) {
         (Some(p), _) => Some(p),
         (None, false) => Some(save_path_for(&rom)),
         (None, true) => None,
@@ -83,6 +93,14 @@ fn real_main() -> Result<(), String> {
         run_headless(gba, h)?;
         Ok(())
     } else {
+        if window {
+            if let Some(p) = &h.script {
+                w.script = Some(Script::parse(&std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?)?);
+            }
+            w.max_frames = frames_given.then_some(h.frames);
+            w.pokes = std::mem::take(&mut h.pokes);
+            w.wav = h.wav.take();
+        }
         w.title = "Tales of Phantasia".into();
         w.save_path = save_path;
         run_windowed(gba, w)
