@@ -23,7 +23,7 @@ ELF32 little-endian, `e_machine` 8 (MIPS), `e_type` `0xffa0` (PSP PRX), flags `0
 3. **PS1** (`ps1-jp`): the R3000A shares its decoder with `ps2recomp`. Reuses the PS1 front end and runtime of `ps2recomp` (ADR 0004). The code the executable does not hold lives in compressed entries of `DAT/DATA.BIN`, not in overlay files. Reference: hardware documentation (psx-spx).
 4. **PSP** (`psp-jp-fve`): Allegrex (MIPS32 + VFPU), PRX relocation, `sce*` NID HLE (display, ctrl, audio, io, utility), GE command lists on the host GPU. Reference: PPSSPP. `psp-jp-ndx` follows once the Full Voice Edition boots, since both use the same SDK.
 
-Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked here only so it is identified, never mistaken for Phantasia.
+Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked here only so it is identified, never mistaken for Phantasia. State and how to run it: `docs/psp.md`.
 
 ## State
 
@@ -31,4 +31,5 @@ Narikiri Dungeon X is not in the Phantasia scope of the catalog; it is tracked h
 - `sfc-jp`: engine written (`snes-core`) and the game boots and plays from the intro through the title, name entry and the opening battle, and Sound Mode, interpreted and lifted, see `docs/sfc.md`.
 - `ps1-jp`: generated from `SLPS_017.70` and run on `ps1rt`; the game plays from the Namco logo through the opening movie, title, name entry, the opening battle and the prologue to the first walkable map, generated and interpreted, see `docs/ps1.md`. The English patch does not boot yet.
 - `psp-jp-fve`: generated from `BOOT.BIN` and run on `psprt` (ADR 0005); logos, title, name entry, opening battle, prologue and the first walkable map seen in frame dumps; no sound, no movies, no window, see `docs/psp.md`.
+- `psp-jp-ndx`: the English translations (plain PRX `EBOOT.BIN`) reach title, menu, name entry and the opening battle; retail needs a player-supplied decrypted `EBOOT.BIN`; see `docs/psp.md`.
 - Other releases: identification only.
