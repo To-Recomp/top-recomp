@@ -3,4 +3,4 @@
 #include "game.hpp"
 #include "runner.hpp"
 
-int main(int argc, char** argv) { return ps1rt::run_game(argc, argv, game::register_game); }
+int main(int argc, char** argv) { return ps1rt::run_game(argc, argv, game::register_game, "Tales of Phantasia"); }
