@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
+# Windows: the player links the C and C++ runtimes statically (MSVC /MT; MinGW-w64 -static below), so it runs on a machine
+# that has no Visual C++ redistributable and no compiler DLLs. This must precede project(); it reaches ps2recomp and SDL2 too.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(top_ps1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -21,3 +24,6 @@ add_subdirectory(${GENERATED_DIR} game)
 add_executable(top_ps1 src/main.cpp)
 target_include_directories(top_ps1 PRIVATE ${GENERATED_DIR})
 target_link_libraries(top_ps1 PRIVATE game_recomp ps1rt_runner)
+if(MINGW)
+  target_link_options(top_ps1 PRIVATE -static)
+endif()
