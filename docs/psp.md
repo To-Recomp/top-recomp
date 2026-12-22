@@ -68,4 +68,21 @@ The generated code and the interpreter (`--interpret`) give identical picture ha
 - **Graphics.** The field map draws every sprite twice (alpha test EQUAL 0 with colour test NOTEQUAL 0, then GREATER 0); the colour test is what keeps transparent texels from being painted black, and it is implemented. Specular lighting, fog and mipmaps are covered by unit tests only (the game does not use them in the scenes reached). No host GPU: output is the frame dump (PNG, hash). Speed headless: roughly 100 frames per second including the heavy battle and field scenes.
 - **Save data.** Implemented for the `sceUtilitySavedata` load/save modes the game uses (files under `--ms-root`); not exercised: the game's first save point is after the first map.
 - **Windows and other hosts.** Not built or run (no toolchain here); the code uses `std::thread`, `std::filesystem` and no POSIX calls.
-- **Narikiri Dungeon X** (`psp-jp-ndx`): not attempted.
+- **Narikiri Dungeon X** (`psp-jp-ndx*`): see the next section.
+
+## Narikiri Dungeon X (`psp-jp-ndx`)
+
+Different game, same engine route. Which images can run:
+
+| Image | Module | Status |
+| --- | --- | --- |
+| prototype `v0.04` | `EBOOT.BIN`, plain relocatable PRX (`TOP_NARIKIRI_DUNGEON_R`) | `RELEASE=psp-jp-ndx-v004`: generates and starts; shows its loading screen, then reads garbage pointers and fails (not solved) |
+| English translations v1.1 and v1.2 (Life Bottle Productions) | `EBOOT.BIN`, plain relocatable PRX (`TOP`), different code in v1.1 and v1.2 | `RELEASE=psp-jp-ndx-en`: boots to logos, title, menu, name entry and the opening battle (headless, scripted input); see below |
+| retail ULJS-00293 v1.01, PSN image | `EBOOT.BIN` is `~PSP` encrypted, `BOOT.BIN` is zero-filled | never read. The player must supply the decrypted `EBOOT.BIN` made with a third-party tool on their own machine (for example the "dump decrypted EBOOT.BIN" function of PPSSPP or a PRX decrypter on a modded PSP) and run `MODULE_FILE=<file> RELEASE=psp-jp-ndx scripts/prepare-psp.sh <disc>.iso` then `top_psp --disc <disc>.iso --module-file <file>`. Not tested here: no decrypted retail file was available |
+
+The translations are the retail program patched by an `xdelta`; their `EBOOT.BIN` is relocatable, so `psp-gen` and `psprt` needed no new module format. Their patch code lives in `julian.dat`, which the game loads at run time into RAM (jumps from `.text` into `0x090c....`): that code runs in the interpreter, not in generated code.
+
+Measured with `en12` (v1.2), headless, generated code: logos (Bandai Namco, namco, Namco Tales Studio, Life Bottle Productions) up to frame ~700, title "Tales of Phantasia Cross Edition" ~1000-1400, menu NEW GAME / CONTINUE ~1500 (the cursor starts on CONTINUE; CONTINUE opens a save list, `sceUtilitySavedata` mode 4 is not implemented), name entry (Cless) ~2100, then `up`+`circle` and a confirmation, then the opening battle against Dhaos (frames 2800-3900, looked at in frame dumps). Input used: `circle` 1500, `up` 1900, `circle` 1950, `up` 2300, `circle` 2350 and 2450.
+
+Open problems: with the sceMpeg stub of the first port the game skipped its movie and then handed a null object to the map loader (`nmap/map_d/black.d`); with the media stack on `psprt` main the game starts the opening movie after the name entry instead (`sceMpegAvcQueryYCbCrSize`, `InitYCbCr`, `DecodeYCbCr`, `Csc`: the YCbCr API is not implemented yet) and the screen stays black. The first dungeon/field was not reached. Debug tools written for this: `PSPRT_BACKTRACE=1`, `PSPRT_BLOCK_RING=1` (code generated with `psp-gen --trace-blocks`), `PSPRT_WATCH=0xADDR[:LEN]` with `PSPRT_WATCH_FROM=<frame>`. Header texts of the name-entry screen are drawn with only some glyphs (a multi-pass alpha-test "equal" technique, the family of the black rectangles above). CONTINUE needs `sceUtilitySavedata` mode 4 (LISTLOAD), pending in the Eternia work. The v0.04 prototype stops at its loading screen (garbage pointers, cause not found); `--interpret` of the translation overflows the host stack.
+

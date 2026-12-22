@@ -94,7 +94,7 @@ id = "psp-jp-ndx"
 platform = "playstation-portable"
 region = "Japan"
 title = "Tales of Phantasia: Narikiri Dungeon X"
-status = "planned"
+status = "partial"   # English translations boot to the opening battle; retail needs a player-supplied decrypted EBOOT.BIN; v0.04 stops at its loading screen
 cpu = "Allegrex"
 
 [[release.dump]]
