@@ -28,7 +28,7 @@ Any other image is reported by `top identify` and refused by `top prepare` unles
 
 ## Play
 
-Requirements, per platform, are in `docs/product.md`; `top doctor` checks them on your machine. In short: **Super Famicom and Game Boy Advance play with nothing installed** (a prebuilt player for any dump; a Rust toolchain only adds the lifted build); **PlayStation and PSP need cmake and a C++17 compiler** (the generated code is compiled on your machine), plus a few GiB of scratch space and memory.
+Requirements, per platform, are in `docs/product.md`; `top doctor` checks them on your machine. In short: **Super Famicom and Game Boy Advance play with nothing installed** (a prebuilt player for any dump; a Rust toolchain only adds the lifted build); **PlayStation and PSP need cmake and a C++17 compiler** (the generated code is compiled on your machine; on Windows `top prepare <image> --bootstrap-toolchain` downloads a portable one if you have none), plus a few GiB of scratch space and memory.
 
 ```sh
 scripts/top identify "Tales of Phantasia (Japan).sfc"     # which release is this file? (never writes)
@@ -57,7 +57,7 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 ### Troubleshooting
 
 - `top: Python 3.11 or newer is needed`: install Python from python.org or your package manager (not needed with a Windows release archive).
-- `top doctor` says `missing: ...`: install what it names (cmake, a C++ compiler, Rust from rustup.rs) and run it again.
+- `top doctor` says `missing: ...`: install what it names (cmake, a C++ compiler, Rust from rustup.rs) and run it again; on Windows it offers a portable toolchain instead (`top prepare <image> --bootstrap-toolchain`).
 - `not a Tales of Phantasia release` or `not in dumps.toml`: the file is another dump, a patched image, a `.bin` without its `.cue` or a different game. `top identify` shows what it found. Use the `.cue` of a PlayStation disc, not the `.bin`.
 - `the image's executable is encrypted`: Narikiri Dungeon X retail needs an executable decrypted by a third-party tool you run yourself (`--module-file`); the Full Voice Edition is handled without one.
 - No sound or no window on a machine without a device: `top run <file> --no-audio`; the PlayStation and PSP players take `-- --no-window` for a run without a window.

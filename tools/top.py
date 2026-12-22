@@ -4,6 +4,7 @@
     top identify <file>              which release a ROM or disc image is (read-only)
     top doctor [<file>|--platform P] checks the machine: toolchain, disk, memory, engine sources
     top prepare <file>               builds the player for that image on this machine (nothing is written next to it)
+                                     [--bootstrap-toolchain: Windows, no cmake or compiler: download a portable one first]
     top run <file> [options] [-- runner options]   starts the prepared game
 
 The platform (Super Famicom, Game Boy Advance, PlayStation, PSP) comes from the file. Everything the game derives from
@@ -16,12 +17,16 @@ import argparse
 import json
 import os
 import platform as host_platform
+import hashlib
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
+import urllib.request
+import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -46,6 +51,25 @@ LIFTED_PROFILES = {"sfc-jp", "gba-eu"}
 
 class TopError(Exception):
     pass
+
+
+# The portable toolchain `top prepare --bootstrap-toolchain` downloads on Windows when there is no cmake or no C++ compiler:
+# llvm-mingw (clang, lld, libc++, MinGW-w64 headers, UCRT), CMake and Ninja, every archive pinned by SHA-256. All three are
+# open source and come from their projects' GitHub releases; the player's executables link them statically (docs/product.md).
+# `skip` leaves out the members that a build for x86-64 Windows never reads; `strip` drops the archive's one top folder.
+TOOLCHAIN_PINS = [
+    {"name": "llvm-mingw", "mib": 182, "strip": True,
+     "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip",
+     "sha256": "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797",
+     "skip": ("i686-w64-mingw32/", "aarch64-w64-mingw32/", "armv7-w64-mingw32/", "share/", "doc/")},
+    {"name": "cmake", "mib": 54, "strip": True,
+     "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip",
+     "sha256": "146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d", "skip": ("doc/", "man/")},
+    {"name": "ninja", "mib": 1, "strip": False,
+     "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+     "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65", "skip": ()},
+]
+TOOLCHAIN_NEEDS_GIB = 2.5   # downloads (kept until verified, then removed) plus the unpacked tools
 
 
 def version() -> str:
@@ -185,6 +209,15 @@ def data_dir(arg: str | None) -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "top-recomp"
 
 
+def cache_dir() -> Path:
+    """Where downloads that are not a game's (the portable toolchain) live; shared by all data folders."""
+    if os.environ.get("TOP_CACHE"):
+        return Path(os.environ["TOP_CACHE"])
+    if WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "top-recomp" / "cache"
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "top-recomp"
+
+
 def engine_dir(name: str) -> Path | None:
     """Sources of an engine: $TOP_ENGINE_DIR/<name>, engine/<name> of a release archive, or the sibling checkout of a development tree."""
     cands = []
@@ -271,10 +304,146 @@ def cxx_compiler() -> str | None:
     return which("c++", "g++", "clang++")
 
 
+# ---------------------------------------------------------------- portable toolchain (Windows)
+
+class Toolchain(NamedTuple):
+    kind: str            # "system": cmake and a compiler found on this machine; "portable": the one downloaded into the cache
+    cmake: str
+    env: dict            # extra environment of every build command
+    configure: list      # configure arguments choosing generator and compilers ([] for the system's default)
+    build: list          # extra `cmake --build` arguments (--config Release for a multi-config generator)
+
+
+def bootstrap_supported() -> bool:
+    return WINDOWS and host_platform.machine().lower() in ("amd64", "x86_64")
+
+
+def toolchain_dir() -> Path:
+    return cache_dir() / "toolchain"
+
+
+def toolchain_stamp() -> str:
+    return hashlib.sha256(json.dumps([(p["name"], p["url"], p["sha256"]) for p in TOOLCHAIN_PINS]).encode()).hexdigest()
+
+
+def portable_paths(root: Path | None = None) -> dict[str, Path]:
+    root = root or toolchain_dir()
+    return {"clang": root / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang.exe",
+            "clangxx": root / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang++.exe",
+            "cmake": root / "cmake" / "bin" / "cmake.exe", "ninja": root / "ninja" / "ninja.exe"}
+
+
+def portable_ready() -> bool:
+    """The downloaded toolchain is complete and is the one this version of `top` pins."""
+    root = toolchain_dir()
+    stamp = root / "READY"
+    return stamp.exists() and stamp.read_text().strip() == toolchain_stamp() and all(p.exists() for p in portable_paths(root).values())
+
+
+def download(url: str, dest: Path, sha256: str, label: str) -> None:
+    """Fetch url into dest and verify its SHA-256; a file that does not match is deleted, never used."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha256()
+    req = urllib.request.Request(url, headers={"User-Agent": f"top-recomp/{version()}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            mark = 0
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if total and done * 10 // total > mark:
+                    mark = done * 10 // total
+                    say(f"  {label}: {mark * 10}% of {total >> 20} MiB")
+    except OSError as e:
+        dest.unlink(missing_ok=True)
+        raise TopError(f"cannot download {url}: {e}") from e
+    if h.hexdigest() != sha256:
+        dest.unlink(missing_ok=True)
+        raise TopError(f"{label}: the download does not match the pinned SHA-256 (got {h.hexdigest()}, expected {sha256}); nothing was installed")
+
+
+def unpack_pin(archive: Path, pin: dict, dest: Path) -> None:
+    """Unpack a verified zip into dest, left out what `skip` names and without the archive's top folder when `strip`."""
+    with zipfile.ZipFile(archive) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            parts = Path(info.filename).parts
+            if pin["strip"]:
+                parts = parts[1:]
+            rel = "/".join(parts)
+            if not parts or ".." in parts or any(rel.startswith(sk) for sk in pin["skip"]):
+                continue
+            out = dest.joinpath(*parts)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, open(out, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def install_portable_toolchain() -> None:
+    """Download the pinned toolchain into the cache. Only the cache folder is written: no PATH, registry or system folder changes."""
+    root = toolchain_dir()
+    cache = root.parent
+    cache.mkdir(parents=True, exist_ok=True)
+    if free_gib(cache) < TOOLCHAIN_NEEDS_GIB:
+        raise TopError(f"the toolchain needs about {TOOLCHAIN_NEEDS_GIB} GiB free in {cache}")
+    total = sum(p["mib"] for p in TOOLCHAIN_PINS)
+    say(f"downloading the portable toolchain ({total} MiB, SHA-256 pinned) into {root}")
+    stage = cache / "toolchain.partial"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    try:
+        for i, pin in enumerate(TOOLCHAIN_PINS):
+            launcher_line(f"progress {0.01 + 0.03 * i / len(TOOLCHAIN_PINS):.2f} Downloading {pin['name']}")
+            archive = stage / (pin["name"] + ".zip")
+            download(pin["url"], archive, pin["sha256"], pin["name"])
+            unpack_pin(archive, pin, stage / pin["name"])
+            archive.unlink()
+        missing = [n for n, p in portable_paths(stage).items() if not p.exists()]
+        if missing:
+            raise TopError(f"the downloaded toolchain lacks {', '.join(missing)}")
+        (stage / "READY").write_text(toolchain_stamp() + "\n")
+        shutil.rmtree(root, ignore_errors=True)
+        stage.rename(root)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    say("toolchain ready")
+
+
+def portable_toolchain() -> Toolchain:
+    paths = portable_paths()
+    path = os.pathsep.join([str(paths["clang"].parent), str(paths["cmake"].parent), str(paths["ninja"].parent), os.environ.get("PATH", "")])
+    return Toolchain("portable", str(paths["cmake"]), {"PATH": path},
+                     ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={paths['ninja']}", f"-DCMAKE_C_COMPILER={paths['clang']}",
+                      f"-DCMAKE_CXX_COMPILER={paths['clangxx']}", "-DCMAKE_EXE_LINKER_FLAGS=-static"], [])
+
+
+def select_toolchain(bootstrap: bool) -> Toolchain:
+    """cmake and a C++ compiler of this machine; else the portable toolchain already in the cache; else (Windows, with the
+    player's explicit consent) download it."""
+    if which("cmake") and cxx_compiler():
+        return Toolchain("system", "cmake", {}, [], ["--config", "Release"] if WINDOWS else [])
+    if bootstrap_supported():
+        if portable_ready():
+            return portable_toolchain()
+        if bootstrap:
+            install_portable_toolchain()
+            return portable_toolchain()
+        raise TopError("cmake and a C++ compiler are missing. Allow `top` to download a portable toolchain "
+                       f"({sum(p['mib'] for p in TOOLCHAIN_PINS)} MiB, pinned, into {toolchain_dir()}; nothing else on this computer changes) "
+                       "by running `top prepare <image> --bootstrap-toolchain` once, or install Visual Studio Build Tools and cmake yourself")
+    if bootstrap:
+        raise TopError("--bootstrap-toolchain is for Windows on x86-64; here install cmake and a C++17 compiler (g++ or clang++) with your package manager")
+    raise TopError("cmake, a C++ compiler and the ps2recomp sources are needed: run `top doctor`")
+
+
 # ---------------------------------------------------------------- doctor
 
 def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
-    """('ready' | 'interpreter-only' | 'missing', details)."""
+    """('ready' | 'interpreter-only' | 'needs-download' | 'missing', details)."""
     notes: list[str] = []
     problems: list[str] = []
     disk_need, mem_need = NEEDS[plat]
@@ -309,6 +478,13 @@ def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
         problems.append("the ps2recomp sources")
     if not WINDOWS and not sdl2_installed():
         notes.append("SDL2: not installed; the build downloads and builds its own (needs the network once)")
+    if bootstrap_supported() and (not cmake or not cxx) and ps2:
+        if portable_ready():
+            return "ready", notes + [f"portable toolchain: {toolchain_dir()} (downloaded earlier; prepare uses it)"]
+        mib = sum(p["mib"] for p in TOOLCHAIN_PINS)
+        return "needs-download", notes + [f"missing: {', '.join(problems)}",
+                                          f"`top prepare <image> --bootstrap-toolchain` downloads a pinned portable toolchain ({mib} MiB: llvm-mingw, CMake, Ninja) "
+                                          f"into {toolchain_dir()}; nothing else on this computer changes"]
     if problems:
         return "missing", notes + ["missing: " + ", ".join(problems)]
     return "ready", notes + [f"prepare generates C++ from the image and compiles it (about {disk_need} GiB scratch, {mem_need} GiB memory)"]
@@ -418,8 +594,9 @@ def prepare_rust(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
 
 def prepare_ps(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
     ps2 = engine_dir("ps2recomp")
-    if not which("cmake") or not ps2 or not cxx_compiler():
-        raise TopError("cmake, a C++ compiler and the ps2recomp sources are needed: run `top doctor`")
+    if not ps2:
+        raise TopError("the ps2recomp sources are needed (engine/ps2recomp of a release archive): run `top doctor`")
+    tc = select_toolchain(a.bootstrap_toolchain)
     profile = c["profile"]
     cfg = ROOT / "config" / f"{profile}.cfg"
     if not cfg.exists():
@@ -430,25 +607,28 @@ def prepare_ps(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
     gen_name = "ps1-gen" if plat == "ps1" else "psp-gen"
     game_target = "top_ps1" if plat == "ps1" else "top_psp"
     shutil.rmtree(build, ignore_errors=True)
-    multi = ["--config", "Release"] if WINDOWS else []
+
+    def cmake(*args):
+        run_cmd([tc.cmake, *args], env=tc.env)
+
     gen_flags = ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"] + ([] if plat == "ps1" else ["-DPS2RT_WITH_SDL=OFF"])
     launcher_line("progress 0.05 Building the code generator")
-    run_cmd(["cmake", "-S", ps2, "-B", build / "tools", *gen_flags])
-    run_cmd(["cmake", "--build", build / "tools", f"-j{a.jobs}", "--target", gen_name, *multi])
+    cmake("-S", ps2, "-B", build / "tools", *tc.configure, *gen_flags)
+    cmake("--build", build / "tools", f"-j{a.jobs}", "--target", gen_name, *tc.build)
     gen = find_built(build / "tools", gen_name)
     launcher_line("progress 0.25 Generating code from the disc image")
     if plat == "ps1":
         unpacked = build / "unpacked"
         run_cmd([sys.executable, HERE / "ps1_unpack.py", disc, cfg, unpacked])
-        run_cmd([gen, "-", out, "--iso", disc, "--config", unpacked / "ps1-gen.cfg", "--namespace", "game", "--stats"])
+        run_cmd([gen, "-", out, "--iso", disc, "--config", unpacked / "ps1-gen.cfg", "--namespace", "game", "--stats"], env=tc.env)
     elif a.module_file:
-        run_cmd([gen, a.module_file, out, "--namespace", "game", "--stats"])
+        run_cmd([gen, a.module_file, out, "--namespace", "game", "--stats"], env=tc.env)
     else:
-        run_cmd([gen, "-", out, "--iso", disc, "--config", cfg, "--namespace", "game", "--stats"])
+        run_cmd([gen, "-", out, "--iso", disc, "--config", cfg, "--namespace", "game", "--stats"], env=tc.env)
     launcher_line("progress 0.45 Compiling the game (the longest step)")
-    run_cmd(["cmake", "-S", ROOT / plat, "-B", build / "game", f"-DGENERATED_DIR={out}", f"-DPS2RECOMP_DIR={ps2}",
-             "-DCMAKE_BUILD_TYPE=Release", "-DPS2RT_FETCH_SDL=ON"])
-    run_cmd(["cmake", "--build", build / "game", f"-j{a.jobs}", "--target", game_target, *multi])
+    cmake("-S", ROOT / plat, "-B", build / "game", *tc.configure, f"-DGENERATED_DIR={out}", f"-DPS2RECOMP_DIR={ps2}",
+          "-DCMAKE_BUILD_TYPE=Release", "-DPS2RT_FETCH_SDL=ON")
+    cmake("--build", build / "game", f"-j{a.jobs}", "--target", game_target, *tc.build)
     installed = install_player(find_built(build / "game", game_target), data)
     if not a.keep_build:
         shutil.rmtree(build, ignore_errors=True)
@@ -576,6 +756,8 @@ def main(argv: list[str]) -> int:
     s.add_argument("--harvest", action="store_true", help="GBA Europe, development tree: grow config/gba-eu.cover from scripted runs (about 8 minutes) and rebuild")
     s.add_argument("--force", action="store_true", help="prepare an image that is not in dumps.toml")
     s.add_argument("--module-file", help="PSP: a decrypted executable you supply (docs/psp.md)")
+    s.add_argument("--bootstrap-toolchain", action="store_true",
+                   help="Windows, PlayStation and PSP: when cmake or a C++ compiler is missing, download a pinned portable toolchain into the cache folder")
     s = sub.add_parser("run", help="start the prepared game")
     s.add_argument("file")
     s.add_argument("--data")

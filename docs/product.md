@@ -9,7 +9,7 @@ release archive, the `top` entry point and the To-Recomp launcher.
 ```
 scripts/top identify <file>...     # Linux/macOS shell; scripts/top.ps1 or scripts/top.cmd on Windows
 scripts/top doctor [<file> | --platform sfc|gba|ps1|psp]
-scripts/top prepare <file> [--data DIR] [--jobs N] [--force] [--interpreter-only] [--module-file FILE] [--keep-build]
+scripts/top prepare <file> [--data DIR] [--jobs N] [--force] [--interpreter-only] [--module-file FILE] [--keep-build] [--bootstrap-toolchain]
 scripts/top run <file> [--data DIR] [--scale N] [--fullscreen] [--no-audio] [-- <options of the player>]
 ```
 
@@ -35,15 +35,31 @@ Data folder: `--data`, else `$RECOMPLAUNCHER_DATA`, else `$TOP_DATA`, else `~/.l
 | SFC, GBA (Europe) | `cargo build` of `top-sfc` / `top-gba` with the image lifted by `build.rs` into native code | A Rust toolchain (rustup), the engine sources (`engine/` of a release archive, else the sibling checkouts of a development tree), network for crates.io once, about 3 / 6 GiB of scratch space and 2 / 4 GiB of memory |
 | SFC, GBA, **without** a Rust toolchain | Installs the prebuilt interpreter-only player of the archive (`bin/`) | Nothing. Same game, same save format; the lifted build is bit-identical to the interpreter (docs/sfc.md, docs/gba.md) and on SFC no faster |
 | GBA Japan, USA; any other dump of SFC/GBA | Installs the prebuilt interpreter-only player (the lifted blocks are bound to the dump they were harvested from) | Nothing |
-| PlayStation | Builds `ps1-gen` from `ps2recomp`, expands the packed overlays of `DAT/DATA.BIN`, generates C++ from the disc, compiles it with the runtime into `top-game` | cmake 3.20+, a C++17 compiler (g++/clang++; Visual Studio Build Tools with "Desktop development with C++" on Windows), the `ps2recomp` sources (`engine/ps2recomp` of an archive), network once for SDL2 unless it is installed, about 6 GiB of scratch space, 4 GiB of memory |
+| PlayStation | Builds `ps1-gen` from `ps2recomp`, expands the packed overlays of `DAT/DATA.BIN`, generates C++ from the disc, compiles it with the runtime into `top-game` | cmake 3.20+, a C++17 compiler (g++/clang++; on Windows Visual Studio Build Tools with "Desktop development with C++", **or nothing: `--bootstrap-toolchain` downloads a portable one**), the `ps2recomp` sources (`engine/ps2recomp` of an archive), network once for SDL2 unless it is installed, about 6 GiB of scratch space, 4 GiB of memory |
 | PSP | Builds `psp-gen`, generates C++ from `PSP_GAME/SYSDIR/BOOT.BIN` of the image, compiles it | Same as PlayStation |
 
 Measured on the maintainer's machine (16 threads, ccache warm, cold build directory, `--jobs 4`): SFC lifted 3 min, GBA Europe lifted 3 min 45 s, PlayStation 1 min 56 s, PSP 2 min 43 s; the bundled-player path takes a second. Run `top prepare` on a laptop and expect several times that.
 
 So: **PlayStation and PSP need a C++ toolchain on the player's machine** (the game's code is generated C++ that must be
-compiled); SFC and GBA need a Rust toolchain only to get the lifted build, not to play. No bundled compiler exists yet;
-`top doctor` is the check, and it names what to install. Retail *Narikiri Dungeon X* (a different game) needs a decrypted
+compiled); SFC and GBA need a Rust toolchain only to get the lifted build, not to play. The release cannot ship a PlayStation or
+PSP player, because the generated code makes any such player derived from the game. `top doctor` names what is missing. Retail *Narikiri Dungeon X* (a different game) needs a decrypted
 executable supplied by the player (`--module-file`); this repository never decrypts anything.
+
+### Windows: no toolchain installed
+
+On Windows `top prepare` uses the cmake and the C++ compiler (Visual Studio Build Tools, or MinGW) it finds. When either is missing,
+`top doctor` says `needs-download` and `top prepare <image> --bootstrap-toolchain` (the player's explicit consent, never implied)
+downloads a **portable toolchain** into the cache folder (`%LOCALAPPDATA%\top-recomp\cache\toolchain`, or `$TOP_CACHE/toolchain`):
+llvm-mingw (clang, lld, libc++, MinGW-w64 headers, UCRT), CMake and Ninja, 237 MiB from their projects' GitHub releases, each
+archive pinned by SHA-256 in `tools/top.py` (a file that does not match is deleted, nothing is installed). It needs about 2.5 GiB free while it unpacks (the
+archives are removed afterwards), and is not a Visual Studio and is not on the PATH: only `top prepare` uses it, and only the cache
+folder is written (no registry, PATH or system folder). Once downloaded, later `prepare` runs (the launcher's too) use it without the flag, and a Windows with cmake and a compiler
+never downloads anything. Delete the cache folder to remove it. On Linux and macOS `--bootstrap-toolchain` is refused: install cmake and
+g++ or clang++ with the package manager.
+
+The players built this way need no Visual C++ redistributable and no compiler DLL: the C and C++ runtimes are linked statically (MinGW `-static`;
+for MSVC, `CMAKE_MSVC_RUNTIME_LIBRARY` is `MultiThreaded`, `/MT`, in `ps1/` and `psp/`, SDL2 included). The executable imports only Windows' own DLLs
+(`kernel32`, `user32`, `winmm`, ... and the universal C runtime that Windows 10 and later carry); `tools/win_toolchain_check.py imports <exe>` lists them and fails on a runtime DLL.
 
 On Linux the prebuilt SFC/GBA players link the system's `libudev` (gamepads) and ALSA (audio) dynamically; any desktop distribution has them. They open windows through X11 or Wayland libraries loaded at run time.
 
@@ -74,7 +90,7 @@ synthetic ROMs (`tools/synth_rom.py`) and publishes only on a tag. The version i
 ## CI
 
 `.github/workflows/ci.yml` (Linux and Windows): `pytest tests` (tools, `top`, packaging), `tools/check_docs.py` (links, repository
-paths named in the docs, `dumps.toml` against `docs/status.md` and the README table, the launcher manifest), then the Rust players
+paths named in the docs, `dumps.toml` against `docs/status.md` and the README table, the launcher manifest), on Windows the portable toolchain (`tools/win_toolchain_check.py probe`: download, pinned checksums, a C++17 program that runs with a bare PATH and imports no runtime DLL, then the same with the runner's Visual Studio), then the Rust players
 built interpreter-only, `cargo test`, and each started headless on a synthetic ROM. The Rust players are built from `To-Recomp/snes-core` and `To-Recomp/nds-core` (main, public), checked out next to the repository; the `players` job always runs. `dco.yml` rejects
 a pull request with an unsigned commit. The PlayStation and PSP players are not built in CI: they need a disc to generate code
 from (the generator and runtime are tested by `ps2recomp`'s own CI).

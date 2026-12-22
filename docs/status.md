@@ -33,4 +33,24 @@ Windows 11 Pro 10.0.26300, Core i7-6700K 4.0 GHz, 32 GB, GeForce GTX 980, 1920x1
 | `sfc_savetest.py`, `gba_savetest.py` | same hashes as Linux; the SFC corrupted-slot check compared the wrong thing (fixed) |
 | PlayStation and PSP | no prebuilt player in the archive. With a portable clang-cl, Ninja, CMake and an MSVC sysroot in a scratch folder, `top prepare` built PS1 in 114 s, FVE in 119 s and NDX v1.2 in 131 s; the PS1 session (title, name entry, opening battle, credits, 9 000 frames) gives picture, audio and cycle logs and WAV identical to Linux; the PSP 3 000-frame sessions (logos, movie skip, title, menu, name entry) give identical picture hashes and WAVs that differ in 4 to 5 of 4.4 million samples by 1 LSB (floating point, as under wine); SDL windows show the title, Enter changes the picture, F11, close exits 0, PS1 60.02 and PSP 59.1 frames per second |
 
-Not tested: a gamepad, a machine without the Visual C++ runtime, Visual Studio Build Tools (a clang-cl toolchain was used), a signed-in desktop, loudspeakers (the audio device was opened and fed without underrun; nobody listened). `--stats` read 0.7 to 0.9 % too high on Windows (fixed in snes-core and nds-core, wall-clock pacing was correct).
+Not tested: a gamepad, a machine without the Visual C++ runtime (since then: see the next section), Visual Studio Build Tools (a clang-cl toolchain was used), a signed-in desktop, loudspeakers (the audio device was opened and fed without underrun; nobody listened). `--stats` read 0.7 to 0.9 % too high on Windows (fixed in snes-core and nds-core, wall-clock pacing was correct).
+
+## Verified on the same Windows machine: PlayStation and PSP from the release layout, no toolchain installed
+
+Archive layout of v0.1.1 with this change (`scripts/package.sh windows`; `bin/` and `runtime/python` of the v0.1.1 archive). Windows 11 10.0.26300 with no cmake, no compiler, no Visual Studio, no Python on the PATH (the archive's embedded Python ran `top`); the machine does carry `vcruntime140.dll` in System32, so absence of the redistributable is shown by the import tables and the loaded-module list, not by removing it.
+
+| Check | Result |
+| --- | --- |
+| `top doctor --platform ps1` | `needs-download`, offers `top prepare <image> --bootstrap-toolchain` (237 MiB) |
+| `top prepare` of the PlayStation disc without the flag | refuses, writes nothing (no `%LOCALAPPDATA%\top-recomp`) |
+| `top prepare ... --bootstrap-toolchain` | downloads llvm-mingw, CMake and Ninja against their pinned SHA-256 into `%LOCALAPPDATA%\top-recomp\cache\toolchain`; PlayStation disc prepared, 2 min 45 s including the download |
+| `top prepare` of the PSP Full Voice Edition ISO (toolchain cached, no flag) | prepared in 2 min 41 s |
+| Imports of both `top-game.exe` (`llvm-objdump -p`, `tools/win_toolchain_check.py imports`) | only Windows' own DLLs (kernel32, user32, gdi32, winmm, setupapi, ole32, ...) and the universal C runtime (`api-ms-win-crt-*`); no vcruntime, msvcp, libc++, libgcc, libwinpthread |
+| Running PlayStation player: loaded modules, PATH reduced to `C:\Windows\System32` | no `vcruntime140`, `msvcp140` or compiler runtime loaded (`msvcp_win.dll`, a Windows system file, is) |
+| PlayStation, 3 000 frames of scripted input, headless, picture/audio/cycle hash log and `.wav` | byte-identical to the Linux build of the same sources (sha256 of `hash.log` and `a.wav` equal) |
+| PSP Full Voice Edition, 3 000 frames of scripted input, headless | picture hash of every frame identical to Linux (3 000 lines); the `.wav` differs from Linux in 30 of 4.41 million samples by 1 LSB (floating point: the C runtime's math library is not glibc's) |
+| `tools/window_test.ps1` on the console, PlayStation | window 960x720, picture, Enter changes it, F11 and back, close exits 0, 60.02 frames per second over 37.5 s, 39 % of one core |
+| `tools/window_test.ps1` on the console, PSP | window 960x544, picture, Enter changes it, F11 and back, close exits 0, 59.13 frames per second over 1 200 frames, 36 % of one core |
+
+The machine was cleaned afterwards (the test folder and `%LOCALAPPDATA%\top-recomp` removed).
+The Visual Studio build with `/MT` was not tried on this machine (it has no Visual Studio); on the CI runner (`windows-toolchain`) a probe program built with MSVC and that setting imports only `KERNEL32.dll`, and the portable-toolchain probe runs with a bare PATH. Not tested: Windows 7 and 8 (the universal C runtime is part of Windows 10 and later), ARM64 Windows, the launcher driving a first prepare (it cannot pass the consent flag: run `top prepare <image> --bootstrap-toolchain` once by hand, then the launcher uses the cached toolchain).
