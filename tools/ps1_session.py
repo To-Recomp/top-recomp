@@ -4,6 +4,7 @@
     ps1_session.py run  GAME --disc DISC.cue --script SESSION [--card CARD.mcd] [--frames N] [--interpret]
                         [--out DIR] [--sheet EVERY[:COLUMNS]] [--hash] [-- extra top_ps1 arguments]
     ps1_session.py compare A.log B.log                 two --hash-log files: how many pictures / audio blocks differ
+    ps1_session.py audio HASH.log [WINDOW]             per WINDOW frames (default 600): how many audio blocks are not silence, how many differ
     ps1_session.py args SESSION                        the top_ps1 arguments a session expands to (no game needed)
 
 A session file is text, one directive per line, `#` starts a comment:
@@ -13,6 +14,7 @@ A session file is text, one directive per line, `#` starts a comment:
     random SEED FIRST LAST STEP BUTTONS...   from FIRST to LAST every STEP frames one of the BUTTONS (a seeded LCG; each name may be `a+b`)
     poke FRAME ADDR VALUE [BYTES]            write VALUE (1, 2 or 4 bytes, default 4) to main RAM at the start of FRAME: a cheat that reaches a state
     shot FRAME                               picture of FRAME as <out>/shot-<FRAME>.png
+    ram FRAME                                the 2 MiB of main RAM at FRAME as <out>/ram-<FRAME>.bin (diff two of them to find a flag)
     peek ADDR [WORDS]                        print WORDS words (default 1) at ADDR once per frame
 
 `run` writes the pictures (and, with --sheet, `sheet.png`), the console output (`console.log`) and, with --hash, the per-frame picture / audio
@@ -70,6 +72,8 @@ def expand(text: str) -> list[str]:
                 args += ["--poke", f"{int(rest[0])}:{int(rest[1], 0):#x}:{int(rest[2], 0):#x}:{size}"]
             elif op == "shot":
                 args += ["--shot-at", f"{int(rest[0])}:{{out}}/shot-{int(rest[0])}.png"]
+            elif op == "ram":
+                args += ["--dump-ram-at", f"{int(rest[0])}:{{out}}/ram-{int(rest[0])}.bin"]
             elif op == "peek":
                 args += ["--peek", f"{int(rest[0], 0):#x}:{int(rest[1], 0) if len(rest) > 1 else 1}"]
             else:
@@ -99,6 +103,35 @@ def compare(a: Path, b: Path) -> dict[str, int]:
             rows["video"] += xa[1] != xb[1]
             rows["audio"] += xa[2] != xb[2]
             rows["max_cycles"] = max(rows["max_cycles"], abs(int(xa[3].split("=")[1]) - int(xb[3].split("=")[1])))
+    return rows
+
+
+def fnv1a(data: bytes) -> int:
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+SILENCE = f"{fnv1a(bytes(735 * 2 * 2)):016x}"  # the audio hash of a frame period of 735 stereo samples that are all zero
+
+
+def audio_summary(log: Path, window: int = 600) -> list[tuple[int, int, int, int]]:
+    """(first frame, frames, audio blocks that are not silence, distinct audio hashes) per window of a --hash-log file."""
+    rows: list[tuple[int, int, int, int]] = []
+    seen: list[str] = []
+    first = 0
+    with log.open() as f:
+        for line in f:
+            x = line.split()
+            if not seen:
+                first = int(x[0])
+            seen.append(x[2].split("=")[1])
+            if len(seen) == window:
+                rows.append((first, len(seen), sum(h != SILENCE for h in seen), len(set(seen))))
+                seen = []
+    if seen:
+        rows.append((first, len(seen), sum(h != SILENCE for h in seen), len(set(seen))))
     return rows
 
 
@@ -155,6 +188,9 @@ def main(argv: list[str]) -> int:
     c = sub.add_parser("compare")
     c.add_argument("a")
     c.add_argument("b")
+    u = sub.add_parser("audio")
+    u.add_argument("log")
+    u.add_argument("window", nargs="?", type=int, default=600)
     a = sub.add_parser("args")
     a.add_argument("session")
     opts = ap.parse_args(argv)
@@ -164,6 +200,10 @@ def main(argv: list[str]) -> int:
         res = compare(Path(opts.a), Path(opts.b))
         print(f"{res['frames']} frames: {res['video']} pictures differ, {res['audio']} audio blocks differ, cycles differ by at most {res['max_cycles']}")
         return 0 if not (res["video"] or res["audio"]) else 1
+    if opts.cmd == "audio":
+        for first, n, loud, distinct in audio_summary(Path(opts.log), opts.window):
+            print(f"frames {first}..{first + n - 1}: {loud}/{n} audio blocks not silent, {distinct} distinct")
+        return 0
     print(" ".join(expand(Path(opts.session).read_text())))
     return 0
 
