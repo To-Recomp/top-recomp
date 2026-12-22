@@ -8,7 +8,7 @@
 #   --players DIR       holds top-sfc and top-gba (.exe on Windows), built WITHOUT a ROM (interpreter-only, any dump runs);
 #                       they go to bin/. Without it the archive has no bundled player and `top prepare` needs a Rust toolchain.
 #   --snes-core DIR, --nds-core DIR, --ps2recomp DIR
-#                       git checkouts of the engines, packed as engine/<name> (tracked files of HEAD, tests left out) so the
+#                       git checkouts of the engines, packed as engine/<name> (tracked files of HEAD; the Rust engines' tests are left out) so the
 #                       player's machine builds without any other download of ours. Their revisions go to engine/REVISIONS.
 #   --python-embed ZIP  Windows: the python.org embeddable zip, unpacked to runtime/python (top.ps1 uses it first, so the
 #                       player needs no Python of their own).
@@ -64,15 +64,15 @@ fi
 
 # Engine sources, so that the build on the player's machine needs nothing else of ours.
 : > "$stage/REVISIONS"
-pack_engine() { # name dir
+pack_engine() { # name dir [pathspec to leave out]
     [ -n "$2" ] || return 0
     mkdir -p "$root/engine/$1"
-    git -C "$2" archive HEAD -- . ':(exclude)tests' ':(exclude).github' | tar -x -C "$root/engine/$1"
+    git -C "$2" archive HEAD -- . ':(exclude).github' ${3:+":(exclude)$3"} | tar -x -C "$root/engine/$1"
     echo "$1 $(git -C "$2" rev-parse HEAD)" >> "$stage/REVISIONS"
 }
-pack_engine snes-core "$snes"
-pack_engine nds-core "$nds"
-pack_engine ps2recomp "$ps2"
+pack_engine snes-core "$snes" tests
+pack_engine nds-core "$nds" tests
+pack_engine ps2recomp "$ps2"   # its CMakeLists names its tests: they stay
 if [ -s "$stage/REVISIONS" ]; then
     mv "$stage/REVISIONS" "$root/engine/REVISIONS"
     # The Rust players find their engines under engine/ instead of the sibling checkouts of a development tree.
