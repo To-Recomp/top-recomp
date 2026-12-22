@@ -36,7 +36,7 @@ On a scripted session (name entry, opening battle, credits, prologue, Toltus, th
 
 ## English patch (Absolute Zero v1)
 
-`ticket #3` assumed the patched image carries the same executable. It does not: `SLPS_017.70` differs from the retail one in 73 085 bytes (1566 functions, 2 invalid words reached), so it needs its own generated code (`config/ps1-jp-en-az.cfg`, `RELEASE=ps1-jp-en-az`). It generates and builds, but the game does not get past start-up: with generated code and with `--interpret` alike it sits in the libgpu vertical-blank wait and never reaches the first CD command, the interrupt handler chain is registered over and over. Not investigated further: a hardware or BIOS-HLE difference with the patched start-up, not a generator problem.
+`ticket #3` assumed the patched image carries the same executable. It does not: `SLPS_017.70` differs from the retail one in 73 085 bytes (1566 functions, 2 invalid words reached), so it needs its own generated code (`config/ps1-jp-en-az.cfg`, `RELEASE=ps1-jp-en-az`). It generates and builds, but the game does not get past start-up: with generated code and with `--interpret` alike it sits in the libgpu vertical-blank wait and never reaches the first CD command, the interrupt handler chain is registered over and over. Cause found later: the patch's libpad only accepts a digital pad (id 0x41) and `ps1rt` answered as an analog DualShock, so the game ran but read no buttons (it was not stalled: the vertical-blank counter advanced). With the DualShock starting in digital mode (ps2recomp ADR/PR 'a DualShock powers up in digital mode') the patched disc plays from the preference screen, patch notice, Namco logo and title to name entry (pictures looked at).
 
 ## What was verified
 
@@ -47,3 +47,8 @@ See the issue #3 comment for commands and results. In short: the retail disc pla
 - Not done in this pass: the English patch stall (it sits with interrupts disabled, `SR.IEc = 0`, in a loop after the SPU upload, with a vertical-blank interrupt pending; not investigated further), a real save and load, and a Windows executable (no cross toolchain was looked for). Earlier note: saving: the menu entry is greyed out in Toltus (it works on the world map [INFERENCE]), so no save was written and read back.
 - The generated code charges cycles at function entries and backward branches only (ADR 0002 of `ps2recomp`), so on forward paths it counts fewer than the interpreter and runs somewhat ahead of it in emulated time. Frame-for-frame equality therefore only holds while the game waits on input (the stable pictures of the check above); the opening battle and later animations diverge in timing between the two.
 - Sound by ear, XA streaming of the voices (the audio hash only shows determinism), CD-DA, the mini-games, the world map, battles beyond the prologue, Windows (no toolchain here), the window front end (no SDL2).
+
+
+## Sessions
+
+`tools/ps1_session.py` runs scripted headless sessions (press/mash/random/poke/shot directives), builds contact sheets and compares hash logs. Memory-card save/load on the retail disc is not verified: the menu's Save entry is disabled in Toltus (the cursor skips it) and its enabling flag was not located; the game's card code (file API on `bu00:` through B0 0x32..0x43) is resident in the executable at 0x8001a000..0x8001c600 and the save screen is the overlay at entry 3 plus the engine's 0x800ac000 range.
