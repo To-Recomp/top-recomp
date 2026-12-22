@@ -24,7 +24,7 @@ def test_linux_archive_holds_the_player_side_and_no_game_file(tmp_path):
     assert sums == [hashlib.sha256(archive.read_bytes()).hexdigest(), archive.name]
     with tarfile.open(archive) as t:
         names = [n.split("/", 1)[1] for n in t.getnames() if "/" in n]
-    top = "top-recomp-0.0.0-test"
+    top = "top-recomp-0.0.0-test-linux-x86_64"
     for must in ("VERSION", "recomplauncher.json", "scripts/top", "tools/top.py", "dumps.toml", "bin/top-sfc", "bin/top-gba", "README.md",
                  "config/gba-eu.cover", "sfc/build.rs"):
         assert must in names, must
