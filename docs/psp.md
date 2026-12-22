@@ -53,9 +53,12 @@ Scripted input only (`--press`), headless, generated code; every line is a pictu
 | 3700 - 5400 | the opening battle against Dhaos: the party moves, attacks, the enemy casts spells; the battle ends |
 | 5500 - 9500 | the time-travel animation with the voice cast credits |
 | 9500 - 15000 | prologue scenes (the temple, the party) and the first dialogues |
-| 15000 on | **the first walkable map** (Toltus): the town with Amy's dialogue ("お兄ちゃん、クレスさんに渡したいものがあるって伝えてほしいんだけど"), then the party's name entry |
+| 15000 - 21000 | the first walkable map (Toltus) as a cut-scene: Amy's dialogue, Chester, Miguel and Maria's scenes, then the party's name entry (Chester, default スター) |
+| 22000 - 23500 | name confirmed, "トーティスの村", Cless's house (interior and back), the village with the dialogue of Tristan and the Cless/Chester walk |
+| 23500 - 36000 | free walking in Toltus (direction presses, map scrolling, doors, a green tutorial window), the shops, the exit to the 3D world map with the minimap, the menu (`triangle`: 特技 装備 アイテム ... ロード, party HP/TP, play time) |
+| 38000 - 42500 | random encounter on the world map (swirl transition), a battle of several turns (attacks, a spell, a knocked-out party member), the victory screen (EXP, GALD, GRADE) and back to the world map |
 
-Input used: `start` at 1700, `circle` at 2000, `up` at 3300 (the hand cursor goes to けってい), `circle` at 3400 and 3700, then `circle` for 6 frames every 80 frames from 4300.
+Input used: `start` at 1700, `circle` at 2000, `up` at 3300 (the hand cursor goes to けってい), `circle` at 3400 and 3700, then `circle` for 6 frames every 80 frames from 4300 (it also types characters in the second name entry from ~21000 on). Leaving the second name entry: `cross` (the cursor goes back to the name row), `up` (to けってい), `circle`, then `circle` on the confirmation (frames 22000, 22100, 22200, 22350 here). The `up` taps that wrap around the grid (a tap on the top row goes to the bottom row) and the START/SELECT/R buttons do nothing in that screen. After that, hold a direction for 80-200 frames to walk; `triangle` opens the menu, `cross` closes it.
 
 ## Differential check
 
