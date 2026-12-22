@@ -45,6 +45,8 @@ compiled); SFC and GBA need a Rust toolchain only to get the lifted build, not t
 `top doctor` is the check, and it names what to install. Retail *Narikiri Dungeon X* (a different game) needs a decrypted
 executable supplied by the player (`--module-file`); this repository never decrypts anything.
 
+On Linux the prebuilt SFC/GBA players link the system's `libudev` (gamepads) and ALSA (audio) dynamically; any desktop distribution has them. They open windows through X11 or Wayland libraries loaded at run time.
+
 ## Launcher
 
 `packaging/recomplauncher.json` (copied to the archive root) is the manifest of the To-Recomp launcher: one input (`game`: `.sfc`
@@ -67,16 +69,12 @@ image is read again at every start (a disc is hundreds of megabytes, so it is no
 
 `package.sh` stops when any file name in the result looks game-derived (images, ROM extensions, `generated/`, saves). The
 `Release` workflow (`.github/workflows/release.yml`) runs it for both OSes on a `v*` tag or by hand, smoke-tests the unpacked archive on
-synthetic ROMs (`tools/synth_rom.py`) and publishes only on a tag. Tags and releases are made by the owner.
+synthetic ROMs (`tools/synth_rom.py`) and publishes only on a tag. The version is never computed by the workflow: it is the tag, created from `convco version --bump`. A tag build creates the GitHub release itself (archives, `SHA256SUMS`, notes from `convco changelog`, a pre-release when the tag has a `-` suffix). Running the workflow by hand (`gh workflow run release.yml -f version=0.0.0-dryrun`) is a dry run: it uploads the archives and the notes as artifacts and creates no tag and no release.
 
 ## CI
 
 `.github/workflows/ci.yml` (Linux and Windows): `pytest tests` (tools, `top`, packaging), `tools/check_docs.py` (links, repository
 paths named in the docs, `dumps.toml` against `docs/status.md` and the README table, the launcher manifest), then the Rust players
-built interpreter-only, `cargo test`, and each started headless on a synthetic ROM. The `players` job and the release build need the
-private repositories `To-Recomp/snes-core` and `To-Recomp/nds-core`, which the workflow token cannot read, so they
-need the repository secret **`TOP_RECOMP_ENGINE_TOKEN`**: a fine-grained personal access token with resource owner `To-Recomp`,
-repositories `snes-core` and `nds-core`, permission *Contents: Read-only* (`gh secret set TOP_RECOMP_ENGINE_TOKEN --repo
-To-Recomp/top-recomp`). Without it the job prints a notice and is skipped; a tag build refuses to publish. `dco.yml` rejects
+built interpreter-only, `cargo test`, and each started headless on a synthetic ROM. The Rust players are built from `To-Recomp/snes-core` and `To-Recomp/nds-core` (main, public), checked out next to the repository; the `players` job always runs. `dco.yml` rejects
 a pull request with an unsigned commit. The PlayStation and PSP players are not built in CI: they need a disc to generate code
 from (the generator and runtime are tested by `ps2recomp`'s own CI).

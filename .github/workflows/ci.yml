@@ -4,10 +4,8 @@ name: CI
 #   python  - the tests of tools/ and of the `top` entry point, the documentation and manifest checks (tools/check_docs.py);
 #   players - the Rust players (top-sfc, top-gba) built interpreter-only, their cargo tests, and a headless start of each on a
 #             synthetic ROM (tools/synth_rom.py, no game bytes).
-# The players depend on the engine repositories To-Recomp/snes-core and To-Recomp/nds-core (main), which are private:
-# the workflow token cannot read them. The `players` job needs the repository secret TOP_RECOMP_ENGINE_TOKEN (a fine-grained
-# personal access token, resource owner To-Recomp, repositories snes-core and nds-core, permission Contents: read). Without it
-# (the secret is not set, or the run comes from a fork) the job says so and is skipped, not failed. docs/product.md, "CI".
+# The players depend on the engine repositories To-Recomp/snes-core and To-Recomp/nds-core (main), public, checked out next to
+# the repository (docs/product.md, "CI").
 on:
   push:
     branches: [main]
@@ -75,50 +73,34 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    env:
-      ENGINE_TOKEN: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
     defaults:
       run:
         shell: bash
     steps:
-      - name: Engine access
-        id: engines
-        run: |
-          if [ -n "$ENGINE_TOKEN" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=players skipped::TOP_RECOMP_ENGINE_TOKEN is not set (or this run comes from a fork): the private engine repositories snes-core and nds-core cannot be checked out, so the Rust players were not built. See docs/product.md, section CI."
-          fi
+      - name: Linux build dependencies (libudev for gamepads, ALSA for audio)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev pkg-config
       # The players find their engines by relative path: <workspace>/top/top-recomp/sfc/../../../snes-core.
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           path: top/top-recomp
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: To-Recomp/snes-core
-          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
           path: snes-core
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: To-Recomp/nds-core
-          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
           path: nds-core
-      - if: steps.engines.outputs.available == 'true'
-        uses: actions/setup-python@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: "Build (no ROM, interpreter only) and test"
-        if: steps.engines.outputs.available == 'true'
         working-directory: top/top-recomp
         run: |
           cargo build --release -j4 -p top-sfc -p top-gba
           cargo test --release -j4 --workspace
       - name: Start each player headless on a synthetic ROM
-        if: steps.engines.outputs.available == 'true'
         working-directory: top/top-recomp
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
