@@ -74,7 +74,7 @@ synthetic ROMs (`tools/synth_rom.py`) and publishes only on a tag. Tags and rele
 `.github/workflows/ci.yml` (Linux and Windows): `pytest tests` (tools, `top`, packaging), `tools/check_docs.py` (links, repository
 paths named in the docs, `dumps.toml` against `docs/status.md` and the README table, the launcher manifest), then the Rust players
 built interpreter-only, `cargo test`, and each started headless on a synthetic ROM. The `players` job and the release build need the
-private repositories `To-Recomp/snes-core` and `To-Recomp/nds-core` (branch `gba`), which the workflow token cannot read, so they
+private repositories `To-Recomp/snes-core` and `To-Recomp/nds-core`, which the workflow token cannot read, so they
 need the repository secret **`TOP_RECOMP_ENGINE_TOKEN`**: a fine-grained personal access token with resource owner `To-Recomp`,
 repositories `snes-core` and `nds-core`, permission *Contents: Read-only* (`gh secret set TOP_RECOMP_ENGINE_TOKEN --repo
 To-Recomp/top-recomp`). Without it the job prints a notice and is skipped; a tag build refuses to publish. `dco.yml` rejects

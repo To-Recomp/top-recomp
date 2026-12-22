@@ -79,7 +79,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: To-Recomp/nds-core
-          ref: gba
           token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
           path: nds-core
       - if: steps.engines.outputs.available == 'true'

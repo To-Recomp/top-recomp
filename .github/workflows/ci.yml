@@ -4,7 +4,7 @@ name: CI
 #   python  - the tests of tools/ and of the `top` entry point, the documentation and manifest checks (tools/check_docs.py);
 #   players - the Rust players (top-sfc, top-gba) built interpreter-only, their cargo tests, and a headless start of each on a
 #             synthetic ROM (tools/synth_rom.py, no game bytes).
-# The players depend on the engine repositories To-Recomp/snes-core and To-Recomp/nds-core (branch gba), which are private:
+# The players depend on the engine repositories To-Recomp/snes-core and To-Recomp/nds-core (main), which are private:
 # the workflow token cannot read them. The `players` job needs the repository secret TOP_RECOMP_ENGINE_TOKEN (a fine-grained
 # personal access token, resource owner To-Recomp, repositories snes-core and nds-core, permission Contents: read). Without it
 # (the secret is not set, or the run comes from a fork) the job says so and is skipped, not failed. docs/product.md, "CI".
@@ -105,7 +105,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: To-Recomp/nds-core
-          ref: gba
           token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
           path: nds-core
       - if: steps.engines.outputs.available == 'true'

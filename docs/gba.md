@@ -1,6 +1,6 @@
 # GBA release (`gba-eu`, AN8P)
 
-The GBA port runs on the Game Boy Advance engine of `nds-core` (branch `gba`): the ARM7TDMI interpreter shared with the DS ARM7, a GBA bus (memory map, IRQ, timers, DMA, EEPROM/SRAM saves), PPU, APU, BIOS HLE, and the `nds-lift` lifter with a GBA target. This repository holds only the game side: `gba/` (build script and player binary), `config/`.
+The GBA port runs on the Game Boy Advance engine of `nds-core`: the ARM7TDMI interpreter shared with the DS ARM7, a GBA bus (memory map, IRQ, timers, DMA, EEPROM/SRAM saves), PPU, APU, BIOS HLE, and the `nds-lift` lifter with a GBA target. This repository holds only the game side: `gba/` (build script and player binary), `config/`.
 
 ## Build and run
 
