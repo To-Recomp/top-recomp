@@ -45,6 +45,26 @@ jobs:
           python tools/top.py identify "$RUNNER_TEMP/synthetic.gba" || true   # not a Phantasia image: exit status 1 is the expected answer
           python tools/top.py doctor
 
+  # The Windows wrappers a player (and the launcher) starts: PowerShell and the .cmd that calls it.
+  windows-entry-point:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: top.ps1 and top.cmd
+        shell: pwsh
+        run: |
+          python tools/synth_rom.py gba "$env:RUNNER_TEMP\synthetic.gba"
+          .\scripts\top.ps1 --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\scripts\top.ps1 identify "$env:RUNNER_TEMP\synthetic.gba"
+          if ($LASTEXITCODE -ne 1) { throw "identify of a foreign ROM must exit 1, got $LASTEXITCODE" }
+          cmd /c "scripts\top.cmd doctor --platform sfc"
+          # no Rust toolchain or bundled player is asked for here: the exit status only has to be the answer, 0 or 1
+          if ($LASTEXITCODE -gt 1) { exit 1 }
+
   players:
     name: players (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
