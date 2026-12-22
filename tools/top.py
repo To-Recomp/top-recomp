@@ -234,9 +234,14 @@ def memory_gib() -> float | None:
         return None
 
 
+def sdl2_installed() -> bool:
+    pkg = which("pkg-config")
+    return bool(pkg) and subprocess.run([pkg, "--exists", "sdl2"], capture_output=True).returncode == 0
+
+
 def tool_version(cmd: list[str]) -> str:
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        r = subprocess.run([which(cmd[0]) or cmd[0], *cmd[1:]], capture_output=True, text=True, timeout=20)
         return (r.stdout or r.stderr).splitlines()[0].strip() if (r.stdout or r.stderr) else ""
     except (OSError, subprocess.TimeoutExpired, IndexError):
         return ""
@@ -295,7 +300,7 @@ def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
         problems.append("a C++17 compiler (" + ("Visual Studio Build Tools, 'Desktop development with C++'" if WINDOWS else "g++ or clang++") + ")")
     if not ps2:
         problems.append("the ps2recomp sources")
-    if not (which("pkg-config") and subprocess.run(["pkg-config", "--exists", "sdl2"]).returncode == 0) and not WINDOWS:
+    if not WINDOWS and not sdl2_installed():
         notes.append("SDL2: not installed; the build downloads and builds its own (needs the network once)")
     if problems:
         return "missing", notes + ["missing: " + ", ".join(problems)]

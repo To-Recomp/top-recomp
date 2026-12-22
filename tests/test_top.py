@@ -133,3 +133,10 @@ def test_shell_wrapper_identifies_and_reports_exit_status(tmp_path):
     assert r.returncode == 1 and "release: unknown" in r.stdout
     r = subprocess.run([str(ROOT / "scripts" / "top"), "--version"], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.startswith("top ")
+
+
+def test_doctor_reports_every_platform_on_this_machine(tmp_path, capsys):
+    assert top.main(["doctor", "--data", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    for name in top.PLATFORM_NAMES.values():
+        assert name in out

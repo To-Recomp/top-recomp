@@ -139,3 +139,9 @@ def test_match_by_sha1():
     rel = [{"id": "x", "dump": [{"name": "n", "kind": "retail", "sha1": "aa"}]}]
     assert di.match({"sha1": "aa"}, rel) == {"release": "x", "dump": "n", "kind": "retail"}
     assert di.match({"sha1": "bb"}, rel) is None
+
+
+def test_identify_can_skip_the_whole_file_hash(tmp_path):
+    rom = tmp_path / "t.gba"
+    rom.write_bytes(bytes(0x100))
+    assert "sha1" in di.identify(rom) and "sha1" not in di.identify(rom, with_hash=False)
