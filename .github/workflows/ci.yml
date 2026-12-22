@@ -71,14 +71,14 @@ jobs:
   # that runs with a bare PATH and imports no C or C++ runtime DLL; the same with the runner's Visual Studio (the /MT setting).
   windows-toolchain:
     runs-on: windows-latest
-    env:
-      TOP_CACHE: ${{ runner.temp }}\top-cache
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Portable toolchain (llvm-mingw, CMake, Ninja)
+        env:
+          TOP_CACHE: ${{ runner.temp }}\top-cache
         run: python tools/win_toolchain_check.py probe
       - name: Visual Studio, static runtime
         run: python tools/win_toolchain_check.py probe --system
