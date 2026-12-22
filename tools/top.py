@@ -53,6 +53,13 @@ def version() -> str:
     return f.read_text().strip() if f.exists() else "dev"
 
 
+def utf8_streams() -> None:
+    """Redirected output is UTF-8 whatever the Windows code page is (a Japanese game title must not crash `identify`)."""
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def say(msg: str = "") -> None:
     print(msg, flush=True)
 
@@ -575,6 +582,7 @@ def main(argv: list[str]) -> int:
     s.add_argument("--scale", type=int)
     s.add_argument("--no-audio", action="store_true")
     s.add_argument("--fullscreen", action="store_true")
+    utf8_streams()
     args, extra = p.parse_known_args(argv)
     if extra and extra[0] == "--":
         extra = extra[1:]
