@@ -1,6 +1,6 @@
 # PlayStation Portable: recompiled on ps2recomp's `psprt`
 
-Tales of Phantasia, Full Voice Edition (`psp-jp-fve`, Redump 33038, ULJS-00079 / ULJS-19016) runs as code generated from the player's disc by `psp-gen` on the runtime `psprt` of `ps2recomp` (branch `feat/psp-top`). This repository only holds what is specific to the game: `config/psp-jp-fve.cfg`, `config/psp.toml`, `psp/` (a three-line `main`) and `tools/top.py` (`scripts/top prepare`). Decision: `docs/adr/0005-psp-engine-psprt.md`.
+Tales of Phantasia, Full Voice Edition (`psp-jp-fve`, Redump 33038, ULJS-00079 / ULJS-19016) runs as code generated from the player's disc by `psp-gen` on the runtime `psprt` of `ps2recomp` (`main`). This repository only holds what is specific to the game: `config/psp-jp-fve.cfg`, `config/psp.toml`, `psp/` (a three-line `main`) and `tools/top.py` (`scripts/top prepare`). Decision: `docs/adr/0005-psp-engine-psprt.md`.
 
 ## Use
 
@@ -11,7 +11,9 @@ scripts/top run "<disc>.iso" [--data DIR]
 
 `top prepare` builds `psp-gen`, reads `PSP_GAME/SYSDIR/BOOT.BIN` out of the ISO in place, generates C++ into the data folder's build tree and builds `top_psp`, installed as `<data>/bin/top-game` (the build tree is deleted afterwards). It needs a `ps2recomp` checkout next to this repository (`PS2RECOMP_DIR` overrides, or `engine/ps2recomp` of a release archive), cmake and a C++17 compiler. The image decides the config (`config/<profile>.cfg`); the retail Narikiri Dungeon X needs `--module-file <decrypted EBOOT.BIN>`. The memory stick folder is `<data>/saves/<profile>-memstick`; by hand: `top_psp --disc "<disc>.iso" --ms-root <dir>`. Nothing is extracted or written next to the disc; at run time the game reads its files from the same image (`disc0:` / `umd0:`). `--ms-root` is a host directory that stands for the memory stick (`ms0:`): save data lives in `<dir>/PSP/SAVEDATA`.
 
-Headless options of the runner (`psprt/runner/runner.hpp`): `--frames N`, `--press FRAME:BUTTON[+BUTTON]:HOLD` (`select start up right down left l r triangle circle cross square`), `--shot PATH`, `--shot-every N:PREFIX`, `--dump-ram PATH`, `--interpret` (no generated code), `--hash-log` (frame number and picture hash per frame on stdout), `--module-file FILE` (a plain module outside the image). Environment: `PSPRT_STATS=1` (GE command counts, HLE call counts, thread states at exit), `PSPRT_TRACE_HLE=1` with `PSPRT_TRACE_FROM=<frame>` (every kernel call with its return address), `PSPRT_TRACE_IO=1`, `PSPRT_GE_TRACE=<frame>` (every GE primitive). There is no window front end yet: the runner is headless only.
+Headless options of the runner (`psprt/runner/runner.hpp`): `--frames N`, `--press FRAME:BUTTON[+BUTTON]:HOLD` (`select start up right down left l r triangle circle cross square`), `--shot PATH`, `--shot-every N:PREFIX`, `--dump-ram PATH`, `--interpret` (no generated code), `--hash-log` (frame number and picture hash per frame on stdout), `--module-file FILE` (a plain module outside the image). Environment: `PSPRT_STATS=1` (GE command counts, HLE call counts, thread states at exit), `PSPRT_TRACE_HLE=1` with `PSPRT_TRACE_FROM=<frame>` (every kernel call with its return address), `PSPRT_TRACE_IO=1`, `PSPRT_GE_TRACE=<frame>` (every GE primitive). `--wav PATH` writes everything the game plays as a 44.1 kHz stereo `.wav` (virtual time).
+
+With SDL2 (linked by `top prepare`: the system SDL2, else downloaded and built static) a window of 960x544 opens unless `--frames` or `--no-window` is given (`--window` forces it): `--scale N` (N times 480x272), `--fullscreen` or F11, `--title`. Keys: arrows, Z cross, X circle, A square, S triangle, Q/W L/R, Enter start, Right Shift select; any SDL game controller (hot plug works): D-pad, A/B/X/Y = cross/circle/square/triangle, shoulders, Start/Back, left stick. Esc or the close button ends the game. The run prints `ran S s, N frames (F frames per second)`.
 
 ## Measured
 
@@ -66,12 +68,22 @@ The generated code and the interpreter (`--interpret`) give identical picture ha
 
 ## Not verified / known gaps
 
-- **Sound.** ATRAC3+ (BGM and voices: `sceAtrac*`) parses the container and decodes to silence, the SAS voice engine (`sceSas*`, sound effects) is a stub that mixes silence, `sceAudio` only paces the threads. By ear nothing was heard. The loops they sit in (the sound thread's streaming of `SV.PAK`) run.
-- **Movies.** `sceMpeg*` return an error code; the opening movie is skipped, other movies are not tried.
+- **Sound.** ATRAC3plus (`sceAtrac*`, `sceMpegAtracDecode`), SAS and `sceAudio` are implemented (BGM, movie soundtracks, effects). Not listened to by ear; recorded and measured only (below).
+- **Movies.** `sceMpeg` decodes the PSMF movies (picture and sound).
 - **Graphics.** The field map draws every sprite twice (alpha test EQUAL 0 with colour test NOTEQUAL 0, then GREATER 0); the colour test is what keeps transparent texels from being painted black, and it is implemented. Specular lighting, fog and mipmaps are covered by unit tests only (the game does not use them in the scenes reached). No host GPU: output is the frame dump (PNG, hash). Speed headless: roughly 100 frames per second including the heavy battle and field scenes.
 - **Save data.** Implemented for the `sceUtilitySavedata` load/save modes the game uses (files under `--ms-root`); not exercised: the game's first save point is after the first map.
-- **Windows and other hosts.** Not built or run (no toolchain here); the code uses `std::thread`, `std::filesystem` and no POSIX calls.
+- **Windows.** `top_psp.exe` built with clang-cl and run under wine only (see above).
 - **Narikiri Dungeon X** (`psp-jp-ndx*`): see the next section.
+
+## Window, sound and controller (X11 window, `tools/frontend_check.py`, `tools/wav_analyze.py`)
+
+- **Window.** 960x544; resized to 1400x500 and 500x700 the 16:9 picture keeps its shape. 59.3 to 59.7 frames per second in 36 to 55 s runs on a machine with load 20 (one run at load 23 reached 58.2 and the sound device ran dry: about 70 ms of sound is now queued before the device starts). Closing the window ends the run cleanly (status 0).
+- **Sound bug found and fixed (ps2recomp PR 35).** The movies were silent: the game decodes the soundtrack with `sceMpegAtracDecode`, puts it in the SAS buffer and calls `__sceSasCoreWithMix`, which `psprt` handled as `__sceSasCore` and overwrote. Now movie sound, BGM (title, credits, battle) and effects are in the recordings: FVE opening movie from 13 s, title BGM, opening battle at -12 dB RMS (5 samples in 100 000 clipped), left/right within 0.6 dB. The dominant frequency per second of the PSP movie equals that of the PS1 XA recording of the same music.
+- **ATRAC3plus against FFmpeg.** `SONG1.AT3` (2 min 7 s) and `SONG4.AT3` of the FVE image decoded by `psprt` and by `ffmpeg` (`atrac3p`): maximum difference 1 LSB, 99.89 % of the samples identical, SNR 107 dB and 101 dB.
+- **Input.** Keyboard: Return skips the FVE and NDX movies to the title. Virtual Xbox 360 pad (`/dev/uinput`, SDL reports `X360 Controller`): on the Narikiri Dungeon X v1.2 title, circle opens the menu and down, down, up moves the cursor.
+- **Narikiri Dungeon X v1.2.** Movie sound from 13 s, same measurements, no clipping, balance 0.4 dB. Two SAS imports were missing (`__sceSasGetAllEnvelopeHeights`, `__sceSasGetOutputmode`): implemented.
+- **Windows.** `top_psp.exe` (clang-cl, SDL2 static) under wine: 1300 frames including the movie, picture hashes identical to Linux; the `.wav` differs in 53 of 1.9 million samples by 1 LSB (floating point in the ATRAC3plus decoder). In a wine virtual desktop the window shows the movie.
+- **A/V sync.** The sound is produced in the machine's virtual time, so it cannot drift against the picture; the movie's first sound is at frame 792, its picture starts changing at about 740. Only that coarse check was made. Not done: listening, a real controller or sound device.
 
 ## Narikiri Dungeon X (`psp-jp-ndx`)
 
