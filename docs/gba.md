@@ -81,3 +81,7 @@ Chip size is learned like on hardware from the first request the game sends: DMA
 Lifting the committed cover (10 809 blocks, 7 MB of Rust): `cargo build --release -j4 -p top-gba` from a clean target directory takes about 1 minute of wall time with a warm dependency cache (49 s for the Windows cross build) and `rustc` peaks at 3.1 GB (`/usr/bin/time -v`).
 
 `top-gba.exe` (`cargo xwin build --release --target x86_64-pc-windows-msvc -p top-gba`, the ROM lifted by the host build script) under wine, headless, 6 000 frames of the journey: `fb_hash=6f4b162b6d712b1f audio_hash=25372fd5f620c953`, the Linux hashes (lifted and `--interp`). A real Windows machine and the window, sound and pad were not tested.
+
+## Japan and USA (`gba-jp`, `gba-us`)
+
+The other two releases (AN8J and AN8E, 8 MiB each, `dumps.toml`) run on the interpreter of the same player: the lifted blocks are bound to the AN8P pages by hash, so they match nothing (`lifted: 0.0 %`). Seen with `scripts/top prepare` (the bundled interpreter-only player) and `scripts/top run ... -- --headless --script random-7919.txt` (`tools/gba_scripts.py`), 12 000 frames each, one picture every 3 000 frames: the Japanese ROM goes from the Nintendo logo and the prologue battle to the Toltus intro dialogue; the USA ROM from the health and safety screen and the "A dozen or so years passed..." card to the Toltus dialogue with Maria. Not tried further: saves, the other menus, the title screen by hand. The two files are the maintainer's; their hashes are not checked against a database.
