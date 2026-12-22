@@ -1,0 +1,48 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import ps1_session as ps  # noqa: E402
+
+
+def test_press_mash_poke_and_shot_expand_to_runner_arguments():
+    text = """
+    # comment
+    press 300 start
+    press 400 up+circle 12   # inline comment
+    mash 100 120 10 cross 3
+    poke 50 0x80090000 0x1234 2
+    poke 60 0x80090004 7
+    shot 500
+    peek 0x80090000 4
+    """
+    assert ps.expand(text) == [
+        "--press", "300:start:6", "--press", "400:up+circle:12",
+        "--press", "100:cross:3", "--press", "110:cross:3", "--press", "120:cross:3",
+        "--poke", "50:0x80090000:0x1234:2", "--poke", "60:0x80090004:0x7:4",
+        "--shot-at", "500:{out}/shot-500.png", "--peek", "0x80090000:4",
+    ]
+
+
+def test_random_is_seeded_and_only_uses_the_given_buttons():
+    a = ps.expand("random 7 0 200 20 up down cross+circle")
+    assert a == ps.expand("random 7 0 200 20 up down cross+circle")
+    assert a != ps.expand("random 8 0 200 20 up down cross+circle")
+    assert len(a) == 2 * 11
+    assert {a[i].split(":")[1] for i in range(1, len(a), 2)} <= {"up", "down", "cross+circle"}
+
+
+@pytest.mark.parametrize("line", ["press 1 triangel", "jump 1", "press", "random 1 0 10 1"])
+def test_a_bad_line_names_itself(line):
+    with pytest.raises(SystemExit) as e:
+        ps.expand(line)
+    assert line in str(e.value)
+
+
+def test_compare_counts_differing_pictures_and_audio(tmp_path):
+    a, b = tmp_path / "a.log", tmp_path / "b.log"
+    a.write_text("1 video=aa audio=11 cycles=100 pc_ra=0\n2 video=bb audio=22 cycles=200 pc_ra=0\n3 video=cc audio=33 cycles=300 pc_ra=0\n")
+    b.write_text("1 video=aa audio=11 cycles=100 pc_ra=0\n2 video=xx audio=22 cycles=190 pc_ra=0\n3 video=cc audio=34 cycles=305 pc_ra=0\n")
+    assert ps.compare(a, b) == {"frames": 3, "video": 1, "audio": 1, "max_cycles": 10}

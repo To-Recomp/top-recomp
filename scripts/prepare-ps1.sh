@@ -3,7 +3,7 @@
 #   [RELEASE=ps1-jp|ps1-jp-en-az] scripts/prepare-ps1.sh <disc .cue> [build-dir]
 # RELEASE names the config (config/<RELEASE>.cfg): ps1-jp is the retail disc (Redump 151), ps1-jp-en-az the Absolute Zero English patch of it.
 # Output goes to generated/<release> (gitignored) and the build dir; nothing is written next to the disc.
-# Needs a ps2recomp checkout (branch feat/ps1-front-end) next to this repository (PS2RECOMP_DIR overrides), cmake and a C++17 compiler.
+# Needs a ps2recomp checkout (main) next to this repository (PS2RECOMP_DIR overrides), cmake, python3 and a C++17 compiler.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 disc="${1:?usage: prepare-ps1.sh <disc .cue> [build-dir]}"
@@ -18,9 +18,10 @@ out="$here/generated/$release"
 # 1. the generator
 cmake -S "$ps2recomp" -B "$build/tools" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF >/dev/null
 nice -n 19 cmake --build "$build/tools" -j4 --target ps1-gen
-# 2. the code, from the disc
-rm -rf "$out"
-"$build/tools/ps1-gen" - "$out" --iso "$disc" --config "$config" --namespace game --stats
+# 2. the code, from the disc: the packed overlays of DAT/DATA.BIN are expanded first (tools/ps1_unpack.py), then everything is generated
+rm -rf "$out" "$build/unpacked-$release"
+python3 "$here/tools/ps1_unpack.py" "$disc" "$config" "$build/unpacked-$release"
+"$build/tools/ps1-gen" - "$out" --iso "$disc" --config "$build/unpacked-$release/ps1-gen.cfg" --namespace game --stats
 # 3. the game
 cmake -S "$here/ps1" -B "$build/game-$release" -DGENERATED_DIR="$out" -DPS2RECOMP_DIR="$ps2recomp" -DCMAKE_BUILD_TYPE=Release
 nice -n 19 cmake --build "$build/game-$release" -j4 --target top_ps1
