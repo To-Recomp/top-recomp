@@ -66,6 +66,7 @@ jobs:
           # the .cmd the launcher starts: same answer
           $out = cmd /c "scripts\top.cmd identify $env:RUNNER_TEMP\synthetic.gba"
           if ($LASTEXITCODE -ne 1 -or -not ($out -match "release: unknown")) { throw "identify through top.cmd gave exit status $LASTEXITCODE" }
+          exit 0
 
   players:
     name: players (${{ matrix.os }})
