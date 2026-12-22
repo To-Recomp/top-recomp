@@ -193,3 +193,40 @@ def test_prepare_ps_runs_the_portable_cmake_with_its_environment(monkeypatch, fa
     assert len(cmakes) == 4 and all("--config" not in cmd for cmd in cmakes)
     assert all("-G" in cmd for cmd in cmakes if "--build" not in cmd)
     assert all(env["PATH"].startswith(str(top.portable_paths()["clang"].parent)) for cmd, env in calls if env)
+
+
+# ---------------------------------------------------------------- tools/win_toolchain_check.py
+
+import win_toolchain_check as wtc  # noqa: E402
+
+OBJDUMP = """
+The Import Tables:
+ DLL Name: KERNEL32.dll
+ DLL Name: api-ms-win-crt-stdio-l1-1-0.dll
+ DLL Name: kernel32.DLL
+ DLL Name: VCRUNTIME140.dll
+ DLL Name: MSVCP140.dll
+ DLL Name: libc++.dll
+"""
+
+
+def test_imports_are_listed_once_and_runtimes_are_found():
+    dlls = wtc.imported_dlls(OBJDUMP)
+    assert dlls == ["KERNEL32.dll", "api-ms-win-crt-stdio-l1-1-0.dll", "VCRUNTIME140.dll", "MSVCP140.dll", "libc++.dll"]
+    assert wtc.runtime_imports(dlls) == ["VCRUNTIME140.dll", "MSVCP140.dll", "libc++.dll"]
+
+
+def test_system_libraries_and_the_universal_crt_are_not_runtimes():
+    ok = ["KERNEL32.dll", "USER32.dll", "WINMM.dll", "SETUPAPI.dll", "ole32.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "ucrtbase.dll"]
+    assert wtc.runtime_imports(ok) == []
+    assert wtc.runtime_imports(["libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"]) == ["libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"]
+
+
+def test_the_checker_refuses_to_run_off_windows(monkeypatch, capsys):
+    monkeypatch.setattr(top, "WINDOWS", False)
+    assert wtc.main(["probe"]) == 2
+
+
+def test_dumpbin_output_is_read_too():
+    out = "Dump of file a.exe\n\n  Section contains the following imports:\n\n    KERNEL32.dll\n             140012000 Import Address Table\n\n    VCRUNTIME140.dll\n"
+    assert wtc.imported_dlls(out) == ["KERNEL32.dll", "VCRUNTIME140.dll"]
