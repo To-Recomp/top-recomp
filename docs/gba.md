@@ -113,8 +113,7 @@ Lifting the committed cover (10 809 blocks, 7 MB of Rust): `cargo build --releas
 
 `top-gba.exe` (`cargo xwin build --release --target x86_64-pc-windows-msvc -p top-gba`, the ROM lifted by the host build script) under wine, headless, 6 000 frames of the journey: `fb_hash=6f4b162b6d712b1f audio_hash=25372fd5f620c953`, the Linux hashes (lifted and `--interp`). A real Windows machine and a real pad on Windows were not tested.
 
-The window under wine (`wine explorer /desktop=toptest,960x640 top-gba.exe "Z:\\path\\rom.gba"`): the language menu renders, and a scripted window run (`--window --script newgame.txt --frames 2400 --wav`) writes the same samples as the Linux window (`8f5b88fe1d9cb4c4`) with the sound reaching the device. `tools/window_test.py gba top-gba.exe ROM DIR --only wine` repeats it.
-
+The window under wine (`wine explorer /desktop=toptest,960x640 top-gba.exe "Z:\path\rom.gba"`): the language menu renders, and a scripted window run (`--window --script newgame.txt --frames 2400 --wav`) writes the same samples as the Linux window (`8f5b88fe1d9cb4c4`) with the sound reaching the device. `tools/window_test.py gba top-gba.exe ROM DIR --only wine` repeats it.
 
 ## Japan and USA (`gba-jp`, `gba-us`)
 

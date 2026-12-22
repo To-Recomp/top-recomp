@@ -2,7 +2,9 @@
 import sys
 from pathlib import Path
 
-import numpy as np
+import pytest
+
+np = pytest.importorskip("numpy")  # the window tools need it; the CI python job does not install it
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import winlib as wl  # noqa: E402
