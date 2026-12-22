@@ -4,33 +4,80 @@ The GBA port runs on the Game Boy Advance engine of `nds-core` (branch `gba`): t
 
 ## Build and run
 
+Player: `scripts/prepare-gba.sh <rom.gba>` builds `top-gba` with the blocks named by `config/gba-eu.cover` lifted from your ROM, prints the command to play and the lifted share of a short run. By hand:
+
 ```sh
-echo 'gba_rom = "/path/to/Tales of Phantasia (Europe) (En,Fr,De,Es,It).gba"' > config/local.toml   # or TOP_GBA_ROM=...
-CARGO_TARGET_DIR=/var/tmp/top-target nice -n 19 cargo build --release -j4
-/var/tmp/top-target/release/top-gba "<rom>.gba"                       # window: arrows, Z=A, X=B, A=L, S=R, Enter=Start, Backspace=Select
-/var/tmp/top-target/release/top-gba "<rom>.gba" --headless --frames 3000 --script keys.txt --dump-every 150 --dump-dir out --wav out.wav
+TOP_GBA_ROM="/path/to/Tales of Phantasia (Europe) (En,Fr,De,Es,It).gba" CARGO_TARGET_DIR=/var/tmp/top-target nice -n 19 cargo build --release -j4 -p top-gba
+# or: echo 'gba_rom = "/path/to/....gba"' > config/local.toml
+/var/tmp/top-target/release/top-gba "<rom>.gba"                       # window: arrows, Z=A, X=B, A=L, S=R, Enter=Start, Backspace=Select; saves to <rom>.sav
+/var/tmp/top-target/release/top-gba "<rom>.gba" --headless --frames 3000 --script keys.txt --dump-every 150 --dump-dir out --wav out.wav --stats
 ```
 
-`build.rs` lifts the player's ROM (`nds-lift gba-gen`'s generator, as a library) into `OUT_DIR`; nothing generated is committed. Without a ROM the build still works and everything runs on the interpreter. A ROM that differs from the one lifted (other dump, translation) misses every key (FNV-1a of each 4 KiB ROM page) and runs on the interpreter, so it is still correct. `--interp` forces the interpreter. `TOP_GBA_MAX_BLOCKS=N` lifts only the first N blocks.
+`build.rs` lifts the player's ROM (`nds-lift`'s GBA generator, as a library) into `OUT_DIR`; nothing generated is committed. Which blocks: only those whose entry address a scripted interpreter run executed (`config/gba-eu.cover`, `TOP_GBA_COVER=file` replaces it, `TOP_GBA_COVER=all` lifts every discovered block: 494 139 blocks, 149 MB of Rust, about 30 GB of memory in `rustc`, not something to do). Without a ROM, or with a ROM that differs from the one lifted (other dump, translation: every 4 KiB ROM page is keyed by its FNV-1a hash), the build still works and the player runs on the interpreter, so it stays correct. `--interp` forces the interpreter. `TOP_GBA_MAX_BLOCKS=N` lifts only the first N blocks. `--stats` prints fps and how much of the run was lifted.
 
-Input script: one `frame keys_hex` per line (hardware key bits: A=1 B=2 Select=4 Start=8 Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200); the mask holds until the next line.
+Input script: one `frame keys_hex` per line (hardware key bits: A=1 B=2 Select=4 Start=8 Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200); the mask holds until the next line, `#` starts a comment. `tools/gba_scripts.py DIR` writes the scripts used below.
 
-## Verification
+## The cover file
 
-`--verify N` runs every N-th recompiled block twice, once as lifted code and once on the interpreter from a clone of the same CPU and bus, and compares registers, CPSR, RAM, video memory, device state and the cycle counter. Any difference fails the run.
+`config/gba-eu.cover` holds runs of executed instruction addresses (`first last a|t`, ARM or Thumb, hex): addresses only, no game bytes. It is committed, like the SFC seeds (`config/sfc-jp.seeds`, ADR 0003), and is specific to the `gba-eu` dump. It can only name code the harvest scripts reached; everything else runs on the interpreter.
 
-## Status
+```sh
+tools/gba_harvest.sh /var/tmp/top-target/release/top-gba "<rom>.gba" /var/tmp/gba-harvest   # about 6 minutes, never writes next to the ROM
+cp /var/tmp/gba-harvest/new.cover config/gba-eu.cover                                       # the union of the committed file and what the runs reached; then rebuild
+scripts/prepare-gba.sh --harvest "<rom>.gba"                                                # both steps and the rebuild in one go
+```
 
-See the issue tracker. State at the time of writing is in the commit message of the last `docs:` commit; the limits below are the ones known now.
+The harvest runs the scripts of `tools/gba_scripts.py` with `--coverage` (interpreter, any build): `journey` (the recorded play below), `newgame`, `lang-1..4` (the other four languages), `continue` (loads the journey's save) and `random-7919/-15838/-23757/-12345` (seeded random buttons). `tools/gba_cover.py merge` takes the union; the file is sorted and deterministic, a harvest only adds.
+
+`tools/gba-journey.txt` is a recorded input script (keys only, 38 912 frames, played on the interpreter and replayed frame-exactly): new game, Toltus, out through the south gate onto the world map, a tour of every field-menu entry, three random encounters (Bugbears and Owls, fought with attack, semi-auto, the item ring and random keys), an Apple Gel from the item menu and a save at the world map.
+
+## Lifted code is exact, not approximate
+
+Lifted blocks return between two instructions when the interpreter would leave its inner loop (end of the CPU slice, halt request) or take an interrupt (`Mem::must_yield`; also between the two halfwords of a Thumb `bl`), so slice ends, interrupt entry, timers, DMA, video and audio happen at the same instruction and cycle as on the interpreter. The remainder of a block that returned early runs on the interpreter until the next lifted entry. Consequence: frame and audio hashes of a lifted run equal the `--interp` run, on every script.
+
+`tools/gba_verify.sh PLAYER ROM WORK_DIR` runs the table below (lifted against `--interp`, hashes must be equal) and `--verify N` on top. `--verify N` replays every N-th recompiled block on the interpreter from a clone of the same CPU and bus and compares registers, CPSR, RAM, video memory, device state and the cycle counter. `--hash-log FILE` (one line of frame and audio hash per frame) and `--slice-log FILE` (cycle count, pc and CPSR at every CPU slice) find the first point where two runs part ways.
+
+Results (release build, `config/gba-eu.cover` as committed, 10 809 lifted blocks; the `fb/audio` hashes are those of the whole run, identical lifted and interpreted):
+
+| script | frames | fb hash | audio hash | lifted share of CPU cycles | fps lifted / `--interp` |
+| --- | --- | --- | --- | --- | --- |
+| journey | 38 912 | `f907b514900c22cf` | `53838f4aa8dcab65` | 79.0 % | 843 / 674 |
+| newgame | 26 000 | `607554d84a5c336d` | `f0e1a20f7cf6913d` | 76.9 % | 776 / 748 |
+| lang-1 (Deutsch) | 12 000 | `92be770c417821ec` | `24101e9e26bd12d5` | 76.6 % | 957 / 815 |
+| lang-2 (Francais) | 12 000 | `30d4154fb2ea7f24` | `e1389c0b5f3cb00d` | 76.6 % | 851 / 731 |
+| lang-3 (Italiano) | 12 000 | `3acfae28b53dfea7` | `aa52218aa95a3a7b` | 76.6 % | 932 / 788 |
+| lang-4 (Espanol) | 12 000 | `7b179240a40c42f1` | `d6c439e2e3c6371d` | 76.6 % | 827 / 737 |
+| save | 35 100 | `4c891633eb5f210f` | `58825a29a78f4efd` | 77.6 % | 838 / 704 |
+| continue (with that save) | 10 500 | `83ea4c810e9d2946` | `76b6f543623f7d49` | 69.7 % | 971 / 877 |
+| random-7919 | 20 000 | `bd1f9c80f019fd30` | `7b62f19393fa0933` | 78.4 % | 773 / 663 |
+| random-15838 | 20 000 | `871734d34b7b008f` | `88aa77c9531ef495` | 78.6 % | 803 / 706 |
+| random-23757 | 20 000 | `bc0583cd9a956e15` | `b06deb1cb4e2cd9f` | 78.4 % | 836 / 741 |
+| random-12345 | 20 000 | `8af38357f0a38228` | `d49d5fa8cbb20e15` | 78.0 % | 863 / 764 |
+| random-424242 (never harvested) | 20 000 | `2dccc367661a3b0f` | `e00adb21742d3d13` | 78.1 % | 887 / 767 |
+
+`--verify`: newgame 3 000 frames every 101st block (133 302 blocks checked), 0 mismatches. The numbers are from a loaded machine (other jobs ran), so fps varies by about 10 %; the game needs 59.7.
+
+The unlifted rest is mostly IWRAM code: the game copies a routine from the ROM into IWRAM (`0x03004300..0x03004700`, hot in every frame, probably the sound mixer) and runs it there (about 690 M of the 850 M interpreted instructions of the journey, `--stats` splits ROM and RAM); the interpreter also finishes blocks that returned early and runs code no script reached.
+
+## Saving
+
+The field menu (Select) lists Skill, Equip, Items, Strat, Form, Title (the earned titles), Cooking, Status, Custom and, last, **Sleep** (a stop-mode "suspend") in towns and dungeons or **Save** on the world map (IWRAM `0x03000A28` holds the map kind: `0x0C` in a village, `0x0D` on the world map; poking `1` in a village also shows Save). Save > Data 1 / Data 2 > Yes writes the 64 Kbit serial EEPROM: 8 KiB, 509 of its 1 024 8-byte blocks are written (the slot area `0..0x1000` and a signature in the last block). Continue on the title screen lists the slots with their play time, asks "Are you sure you want to load this data?" and puts Cress back where he saved; a slot with a changed byte is refused ("The saved file could not be loaded and may be corrupt").
+
+`tools/gba_savetest.py PLAYER ROM WORK_DIR` plays the journey up to its save without cheats, saves into a scratch `.sav`, restarts from it and picks Continue, and checks: an 8 KiB file with data that is identical on a second run, a different screen than Continue without a save (the loaded world map), the file untouched by loading, a corrupted slot refused. Result: PASS (1. 8192 bytes, 509 written blocks, identical on a second run; 2. Continue with the save `83ea4c810e9d2946`, without `eb9b6df3d4899c9e`; 3. file untouched; 4. corrupted slot `e7cb087f4fc2780c`, not the loaded field).
+
+Chip size is learned like on hardware from the first request the game sends: DMA3 lengths 9/73 halfwords mean 6 address bits (512 B), 17/81 mean 14 (8 KiB); AN8P asks for 17 first. Bug found by this test and fixed in `nds-core`: the request prefix was swapped (`11` is a read request, `10` a write request), so reads were taken for writes and the game hung on "Saving data".
 
 ## Known limits
 
 - Audio mixer balance (PSG against Direct Sound) comes from memory, not measured against hardware.
 - Timing is approximate: ROM waitstates follow WAITCNT's first-access setting only (no prefetch buffer, no sequential-access distinction for ROM), so games run faster than on hardware in ROM-bound code.
-- The CPU slice is bounded by video events and timer overflows; IRQs are taken between instructions in the interpreter and between blocks (up to 64 instructions) in lifted code, so lifted and interpreted runs are not frame-for-frame identical.
-- Saving needs a save point: the field menu (Select) has Skill, Equip, Items, Strat, Form, Title, Cooking, Status, Custom, Sleep; Sleep is the GBA stop mode, not a save, and its Save entry is greyed away from save points. The flag behind it was not found yet, so the EEPROM save was not tested through the game.
-- Headless runs touch a save only with `--save`; `--poke FRAME:ADDR:VAL` writes work RAM, `--coverage FILE` records executed ROM runs (`tools/gba_scripts.py` writes the input scripts). `nds_lift::gen::Options::only` lifts only blocks whose entry a coverage run executed; the build.rs hook (`TOP_GBA_COVER`) exists but no cover file is committed yet, so the build lifts nothing by default.
-- `gba-run.exe` under wine gives the Linux hashes (`0dcd8111c918a47e`/`b17112c1f1561455`, 3000 frames).
-- Flash saves are not implemented (SRAM and EEPROM are); AN8P uses EEPROM.
-- Code copied to RAM at run time is not lifted (interpreter).
-- The full lift is 494 139 blocks, about 149 MB of Rust; `rustc` peaked near 30 GB of memory and took 7 minutes. A player-side prepare step needs the lifted code split or trimmed first.
+- Hardware catches up at the end of a CPU slice (at most 256 cycles, ending at every video event and timer overflow): a timer counter read inside a slice can be up to 256 cycles stale.
+- Headless runs touch a save only with `--save`; `--poke FRAME:ADDR:VAL` writes work RAM (cheating to reach states), `--coverage FILE` records executed ROM runs.
+- Flash saves are not implemented (SRAM and EEPROM are); AN8P uses EEPROM. ROMs larger than 16 MiB would need the EEPROM window narrowed to the top of the ROM space.
+- Code copied to RAM at run time (the hot IWRAM routine above) is not lifted: it runs on the interpreter.
+
+## Build cost and Windows
+
+Lifting the committed cover (10 809 blocks, 7 MB of Rust): `cargo build --release -j4 -p top-gba` from a clean target directory takes about 1 minute of wall time with a warm dependency cache (49 s for the Windows cross build) and `rustc` peaks at 3.1 GB (`/usr/bin/time -v`).
+
+`top-gba.exe` (`cargo xwin build --release --target x86_64-pc-windows-msvc -p top-gba`, the ROM lifted by the host build script) under wine, headless, 6 000 frames of the journey: `fb_hash=6f4b162b6d712b1f audio_hash=25372fd5f620c953`, the Linux hashes (lifted and `--interp`). A real Windows machine and the window, sound and pad were not tested.

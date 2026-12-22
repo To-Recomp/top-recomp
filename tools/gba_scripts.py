@@ -8,6 +8,12 @@ Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200):
   newgame.txt   A taps through the language menu, the health screen and the intro; Start on the title screen
                 (frame 9000); A taps through the opening battle, cutscenes and the first dialogue (40000 frames)
   random-<seed>.txt   seeded LCG button masks every 20 frames (any button, Start and Select included), 20000 frames
+                (7919, 15838, 23757, 12345 are harvested, 424242 is the out-of-sample check)
+  journey.txt   tools/gba-journey.txt: the recorded play (Toltus, world map, menu tour, three encounters, an item,
+                a save at the world map, 38912 frames), keys only
+  save.txt      the journey cut after its save (35012 frames): Select > Save > Data 1 > Yes on the world map
+  lang-<n>.txt  language menu Down x n (1 Deutsch, 2 Francais, 3 Italiano, 4 Espanol), then the newgame taps; 12000 frames
+  continue.txt  title screen, Start, A (Continue), A (Data 1), Up (Yes), A: loads the slot a save run wrote
 Press = 4 frames. Nothing here depends on the ROM.
 """
 import os
@@ -46,10 +52,42 @@ def lcg_script(seed, frames, first=1):
 
 
 def newgame_events():
-    ev = [(f, "A") for f in range(300, 9000, 50)]
-    ev.append((9000, "START"))
-    ev += [(f, "A") for f in range(9100, 40000, 50)]
+    ev = field_prefix()
+    ev += [(f, "A") for f in range(22450, 40000, 50)]
     return ev
+
+
+JOURNEY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-journey.txt")
+JOURNEY_FRAMES = 38912  # length of the recorded journey
+SAVE_DONE_FRAME = 35012  # the recorded save finishes here; the journey continues with another battle
+
+
+def field_prefix():
+    """Language menu, intro, title, opening battle, cutscenes: Cress has control in Toltus from about frame 22000."""
+    return [(f, "A") for f in range(300, 9000, 50)] + [(9000, "START")] + [(f, "A") for f in range(9100, 22450, 50)]
+
+
+def journey_lines(last_frame=None):
+    """The recorded journey (tools/gba-journey.txt) as script lines, optionally cut after `last_frame`."""
+    out = []
+    for line in open(JOURNEY):
+        text = line.split("#")[0].strip()
+        if text and (last_frame is None or int(text.split()[0]) <= last_frame):
+            out.append(text + "\n")
+    return "".join(out)
+
+
+LANGUAGES = ("English", "Deutsch", "Francais", "Italiano", "Espanol")
+
+
+def language_events(n):
+    """Language menu: Down x n from English (Deutsch, Francais, Italiano, Espanol), then the newgame A taps."""
+    return [(200 + 20 * i, "DOWN") for i in range(n)] + [(f, "A") for f in range(300, 9000, 50)] + [(9000, "START")] + [(f, "A") for f in range(9100, 12000, 50)]
+
+
+def continue_events():
+    ev = [(f, "A") for f in range(300, 9000, 50)]
+    return ev + [(9000, "START"), (9100, "A"), (9200, "A"), (9300, "UP"), (9320, "A")]
 
 
 def main():
@@ -59,7 +97,16 @@ def main():
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "newgame.txt"), "w") as f:
         f.write(taps(newgame_events()))
-    for seed in (7919, 15838, 23757, 12345):
+    with open(os.path.join(out, "continue.txt"), "w") as f:
+        f.write(taps(continue_events()))
+    for n in range(1, len(LANGUAGES)):
+        with open(os.path.join(out, f"lang-{n}.txt"), "w") as f:
+            f.write(taps(language_events(n)))
+    with open(os.path.join(out, "journey.txt"), "w") as f:
+        f.write(journey_lines())
+    with open(os.path.join(out, "save.txt"), "w") as f:
+        f.write(journey_lines(SAVE_DONE_FRAME))
+    for seed in (7919, 15838, 23757, 12345, 424242):  # 424242 is never harvested: the out-of-sample check
         with open(os.path.join(out, f"random-{seed}.txt"), "w") as f:
             f.write(lcg_script(seed, 20000))
 

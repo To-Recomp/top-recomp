@@ -8,7 +8,7 @@ Status: M0. GBA (Europe) boots and plays on the new GBA engine, interpreted and 
 
 ## Tools
 
-- `gba/`: `top-gba`, the GBA player. Lifts the player's ROM at build time (`build.rs`), runs it, `--verify N` checks recompiled blocks against the interpreter.
+- `gba/`: `top-gba`, the GBA player. Lifts the blocks named by `config/gba-eu.cover` from the player's ROM at build time (`build.rs`, `scripts/prepare-gba.sh`), runs them, `--verify N` checks recompiled blocks against the interpreter, `--coverage FILE` harvests the cover file (`tools/gba_harvest.sh`). `tools/gba_scripts.py` writes the input scripts, `tools/gba_verify.sh` the lifted-against-interpreted acceptance run, `tools/gba_savetest.py` the EEPROM save and Continue test.
 - `sfc/`: `top-sfc`, the SFC player. Lifts the player's ROM at build time (`build.rs`, seeds in `config/sfc-jp.seeds`), runs it, `--verify N` checks recompiled blocks against the interpreter, `--coverage FILE` harvests seeds. `tools/sfc_scripts.py` writes the input scripts.
 - `tools/dump_identify.py dumps.toml <file-or-folder>...`: reads the header of a ROM or disc image (SNES, GBA, PS1, PSP), hashes it and matches it against `dumps.toml`. Read-only. `python3 -m pytest tests`.
 

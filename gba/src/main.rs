@@ -9,7 +9,7 @@ mod lifted {
 
 const USAGE: &str = "usage: top-gba <rom.gba> [--interp] [--headless] [--frames N] [--dump-every K] [--dump-from N] \
 [--verify N] [--dump-dir DIR] [--script FILE] [--wav FILE] [--stats] [--no-audio] [--scale N] [--save FILE] \
-[--coverage FILE] [--poke FRAME:ADDR:VAL]...\n\
+[--coverage FILE] [--hash-log FILE] [--slice-log FILE] [--poke FRAME:ADDR:VAL]...\n\
 Headless runs touch a save only when --save names one; windowed play keeps <rom>.sav.";
 
 fn main() {
@@ -48,6 +48,8 @@ fn real_main() -> Result<(), String> {
             "--no-audio" => w.no_audio = true,
             "--scale" => w.scale = val("--scale")?.parse().map_err(|_| "bad --scale")?,
             "--coverage" => h.coverage = Some(val("--coverage")?.into()),
+            "--hash-log" => h.hash_log = Some(val("--hash-log")?.into()),
+            "--slice-log" => h.slice_log = Some(val("--slice-log")?.into()),
             "--poke" => h.pokes.push(Poke::parse(&val("--poke")?)?),
             "--save" => save = Some(val("--save")?.into()),
             "-h" | "--help" => {
@@ -59,7 +61,7 @@ fn real_main() -> Result<(), String> {
         }
     }
     let rom = rom.ok_or(USAGE)?;
-    if h.dump_dir.is_some() || h.script.is_some() || h.wav.is_some() || frames_given || h.coverage.is_some() {
+    if h.dump_dir.is_some() || h.script.is_some() || h.wav.is_some() || frames_given || h.coverage.is_some() || h.hash_log.is_some() || h.slice_log.is_some() {
         headless = true;
     }
     if h.coverage.is_some() {
