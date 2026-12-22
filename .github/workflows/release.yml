@@ -54,7 +54,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Linux build dependencies (gamepad: libudev, audio: ALSA)
+      - name: Linux build dependencies (libudev for gamepads, ALSA for audio)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev pkg-config
       - uses: actions/checkout@v7

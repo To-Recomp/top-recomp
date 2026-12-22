@@ -77,7 +77,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Linux build dependencies (gamepad: libudev, audio: ALSA)
+      - name: Linux build dependencies (libudev for gamepads, ALSA for audio)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev pkg-config
       # The players find their engines by relative path: <workspace>/top/top-recomp/sfc/../../../snes-core.
