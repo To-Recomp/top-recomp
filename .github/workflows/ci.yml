@@ -58,9 +58,11 @@ jobs:
         run: |
           python tools/synth_rom.py gba "$env:RUNNER_TEMP\synthetic.gba"
           Get-Command py, python3, python -ErrorAction SilentlyContinue | Format-Table Name, Source | Out-String | Write-Host
-          Set-PSDebug -Trace 1
+          Write-Host "A: $(python tools\top.py --version)"
+          Write-Host "B: $(py -3 tools\top.py --version)"
+          $a = @("-3"); Write-Host "C: $(& py @a tools\top.py --version)"
+          $r = Split-Path -Parent (Resolve-Path scripts\top.ps1).Path | Split-Path -Parent; Write-Host "D: $(& py @a (Join-Path $r 'tools\top.py') --version)"
           .\scripts\top.ps1 --version | Write-Host
-          Set-PSDebug -Off
           Write-Host "version exit status: $LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           .\scripts\top.ps1 identify "$env:RUNNER_TEMP\synthetic.gba" | Write-Host
