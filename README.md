@@ -2,20 +2,89 @@
 
 to-recomp/top-recomp
 
-Static recompilation of Tales of Phantasia (Super Famicom 1995, PlayStation 1998, Game Boy Advance 2003, PlayStation Portable 2006). One repository, four CPU targets: 65816, R3000A, ARM7TDMI and Allegrex. The game is prepared once from your own dump, then runs without it. Known dumps and their status: `dumps.toml`. Per-platform findings and the order of work: `docs/platforms.md`. Decisions: `docs/adr/`.
+Static recompilation of Tales of Phantasia for the four platforms it came out on: Super Famicom (1995), PlayStation (1998), Game Boy Advance (2003) and PlayStation Portable (2006, Full Voice Edition). It is not an emulator of the original console in a box: the game's own code is recompiled into a program for your PC. One repository, four CPU targets (65816, R3000A, ARM7TDMI, Allegrex).
 
-Status: M0. GBA (Europe) boots and plays on the new GBA engine, interpreted and lifted (`docs/gba.md`). SFC (Japan) boots and plays on `snes-core` from the title through name entry and the opening battle, plus Sound Mode, interpreted and lifted (`docs/sfc.md`). PS1 (Japan) runs on the `ps1rt` runtime of `ps2recomp` from the logo through the opening movie, name entry and the opening battle to the first walkable map (`docs/ps1.md`). PSP (Full Voice Edition, Japan) runs on the `psprt` runtime of `ps2recomp` from the logos through the title, name entry, the opening battle and the prologue to the first walkable map, headless and silent (`docs/psp.md`).
+**Early software.** Every release below is `alpha`: it starts from your own image and plays a stretch of the game, nothing more is promised. Read "Known limits" before you try it.
 
-## Tools
+## Legal: bring your own image
 
-- `gba/`: `top-gba`, the GBA player. Lifts the blocks named by `config/gba-eu.cover` from the player's ROM at build time (`build.rs`, `scripts/prepare-gba.sh`), runs them, `--verify N` checks recompiled blocks against the interpreter, `--coverage FILE` harvests the cover file (`tools/gba_harvest.sh`). `tools/gba_scripts.py` writes the input scripts, `tools/gba_verify.sh` the lifted-against-interpreted acceptance run, `tools/gba_savetest.py` the EEPROM save and Continue test.
+This repository contains no game. You need your own legally obtained ROM or disc image of a release in the table. `top prepare` reads your image on your machine and builds the game from it; the code derived from your image stays in your data folder and is never uploaded or shipped. Nothing here decrypts a game: an encrypted PSP executable is not handled (see "Known limits"). Not affiliated with or endorsed by Bandai Namco Entertainment, Sony Interactive Entertainment, Nintendo or any game publisher or developer.
+
+## Supported releases
+
+Status words are defined in `docs/status.md` and come from `dumps.toml`, the list of images this project knows by hash. `top identify <file>` tells which of them an image is.
+
+| Release | Console | Region | Status | Image (verified against) | Where it stands |
+| --- | --- | --- | --- | --- | --- |
+| `sfc-jp` | Super Famicom | Japan | `alpha` | `.sfc`, 6 MiB, no copier header (No-Intro) | New game, name entry, the opening battle, field and menus, Sound Mode, save and Continue seen; interpreted or lifted (`docs/sfc.md`) |
+| `gba-eu` | Game Boy Advance | Europe | `alpha` | `.gba`, 16 MiB, AN8P (No-Intro) | Language screen, new game, Toltus, the world map and three random battles, EEPROM save and Continue; interpreted or lifted (`docs/gba.md`) |
+| `gba-jp` | Game Boy Advance | Japan | `alpha` | `.gba`, 8 MiB, AN8J (hash of the maintainer's file, not in a database) | Interpreter only; see `docs/gba.md` |
+| `gba-us` | Game Boy Advance | USA | `alpha` | `.gba`, 8 MiB, AN8E (hash of the maintainer's file, not in a database) | Interpreter only; see `docs/gba.md` |
+| `ps1-jp` | PlayStation | Japan | `alpha` | `.cue` + `.bin`, SLPS-01770 and SLPS-91210, one image (Redump 151); the Absolute Zero English patch of it is also known | From the Namco logo through the opening movie, name entry, the opening battle and the prologue to the first walkable map (`docs/ps1.md`) |
+| `psp-jp-fve` | PlayStation Portable | Japan | `alpha` | `.iso`, ULJS-00079 / ULJS-19016, Full Voice Edition v1.02 (Redump 33038) | Logos, title, name entry, the opening battle and the prologue to the first walkable map (`docs/psp.md`) |
+| `psp-jp-ndx` | PlayStation Portable | Japan | `alpha` | Narikiri Dungeon X, **a different game** with the Phantasia cast, kept here only so it is never taken for the port; its English translations reach the first walkable map | `docs/psp.md` |
+
+Any other image is reported by `top identify` and refused by `top prepare` unless you pass `--force` (it may not boot). Fan translations of the known images are listed in `dumps.toml` where they have been tried.
+
+## Play
+
+Requirements, per platform, are in `docs/product.md`; `top doctor` checks them on your machine. In short: **Super Famicom and Game Boy Advance play with nothing installed** (a prebuilt player for any dump; a Rust toolchain only adds the lifted build); **PlayStation and PSP need cmake and a C++17 compiler** (the generated code is compiled on your machine), plus a few GiB of scratch space and memory.
+
+```sh
+scripts/top identify "Tales of Phantasia (Japan).sfc"     # which release is this file? (never writes)
+scripts/top doctor "Tales of Phantasia (Japan).sfc"       # can this machine prepare it? what is missing?
+scripts/top prepare "Tales of Phantasia (Japan).sfc"      # builds the player for this image into your data folder
+scripts/top run "Tales of Phantasia (Japan).sfc"          # plays; saves go to the data folder
+```
+
+On Windows use `scripts\top.cmd` (or `scripts\top.ps1`); a release archive bundles its own Python, a checkout needs Python 3.11+. A PlayStation image is given as its `.cue`, a PSP image as its `.iso`. `--data DIR` chooses the data folder (default `~/.local/share/top-recomp`, `%LOCALAPPDATA%\top-recomp` on Windows); `run` takes `--scale N`, `--fullscreen`, `--no-audio` where the platform's player supports them and says so where it does not; everything after `--` goes to the player. The To-Recomp launcher drives the same commands through `recomplauncher.json`.
+
+Release archives (`top-recomp-<version>-linux|windows-x86_64`, with `SHA256SUMS`) hold the code to prepare the game, the prebuilt generic players and the docs, never game data. `docs/product.md` describes what is inside and why a PlayStation or PSP player must compile on your machine.
+
+### Controls
+
+| Platform | Keyboard | Gamepad |
+| --- | --- | --- |
+| Super Famicom | arrows, Z = B, X = A, A = Y, S = X, Q = L, W = R, Enter = Start, Right Shift = Select | any pad the OS reports: bottom button = B, right = A, left = Y, top = X, shoulders = L/R, Start, Select, d-pad |
+| Game Boy Advance | arrows, Z = A, X = B, A = L, S = R, Enter = Start, Backspace = Select | any pad the OS reports |
+| PlayStation | arrows, X = cross, C = circle, Z = square, S = triangle, Q/W = L1/R1, E/R = L2/R2, Enter = Start, Right Shift or Backspace = Select, F11 = full screen | SDL game controller layout (A = cross, B = circle, X = square, Y = triangle, shoulders L1/R1, sticks L3/R3) |
+| PSP | the same keys: X cross, C circle, Z square, S triangle, Q/W triggers, Enter Start, Right Shift or Backspace Select | SDL game controller layout |
+
+### Saves
+
+Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA), `<profile>.mcd` (PlayStation memory card, port 1), `<profile>-memstick/PSP/SAVEDATA` (PSP). `<profile>` is the release name (`sfc-jp`, `gba-eu`, `ps1-jp`, ...). Copy that folder to back up or move your saves. The games' own rules apply (on the SFC and PlayStation the Save entry is greyed out away from save points; in Toltus it stays greyed).
+
+### Troubleshooting
+
+- `top: Python 3.11 or newer is needed`: install Python from python.org or your package manager (not needed with a Windows release archive).
+- `top doctor` says `missing: ...`: install what it names (cmake, a C++ compiler, Rust from rustup.rs) and run it again.
+- `not a Tales of Phantasia release` or `not in dumps.toml`: the file is another dump, a patched image, a `.bin` without its `.cue` or a different game. `top identify` shows what it found. Use the `.cue` of a PlayStation disc, not the `.bin`.
+- `the image's executable is encrypted`: Narikiri Dungeon X retail needs an executable decrypted by a third-party tool you run yourself (`--module-file`); the Full Voice Edition is handled without one.
+- No sound or no window on a machine without a device: `top run <file> --no-audio`; the PlayStation and PSP players take `-- --no-window` for a run without a window.
+- A build that stops with "less than 1 GiB free" or runs out of memory: free space in the data folder, or pass `--jobs 2`.
+- The PlayStation and PSP builds download SDL2 when it is not installed: they need the network once.
+
+## Known limits
+
+- All `alpha`: the stretch each row above names is what was seen working; past it nothing was checked. No release has been played to the ending.
+- **Windows**: the players and the PlayStation build were verified under wine and by cross-compilation, and the entry point (`top.ps1`, `top.cmd`) runs on a real Windows runner in CI; a first play on a real Windows machine is still to do. macOS is not built.
+- **Sound and controllers**: checked by capturing the audio output and by a virtual pad where the platform has them (`docs/`); no one has listened to or played the result for long. Treat feel, timing and audio quality as unverified.
+- **PSP**: the opening movie plays; the Full Voice Edition's voices are not checked; the first save point is after the first map, so save data is implemented but not exercised (`docs/psp.md`). Encrypted executables are never read.
+- **PlayStation**: the first walkable map is reached; the exit of Toltus on foot, player-driven battles, mini-games, CD-DA and XA voices are not verified (`docs/ps1.md`).
+- **Game Boy Advance**: Flash saves are not implemented (the Europe dump uses EEPROM); code copied to RAM at run time (the mixer) always runs interpreted (`docs/gba.md`). Japan and USA have no lifted build.
+- **Super Famicom**: indirect-jump targets nobody seeded run interpreted; only the NTSC Japanese dump was exercised (`docs/sfc.md`).
+- A release needs a first published archive before the launcher can install it; until then, use a checkout.
+
+## Developing
+
+- `gba/`: `top-gba`, the GBA player. Lifts the blocks named by `config/gba-eu.cover` from the player's ROM at build time (`build.rs`), runs them, `--verify N` checks recompiled blocks against the interpreter, `--coverage FILE` harvests the cover file (`tools/gba_harvest.sh`, `top prepare --harvest`). `tools/gba_scripts.py` writes the input scripts, `tools/gba_verify.sh` the lifted-against-interpreted acceptance run, `tools/gba_savetest.py` the EEPROM save and Continue test.
 - `sfc/`: `top-sfc`, the SFC player. Lifts the player's ROM at build time (`build.rs`, seeds in `config/sfc-jp.seeds`), runs it, `--verify N` checks recompiled blocks against the interpreter, `--coverage FILE` harvests seeds. `tools/sfc_scripts.py` writes the input scripts.
-- `tools/dump_identify.py dumps.toml <file-or-folder>...`: reads the header of a ROM or disc image (SNES, GBA, PS1, PSP), hashes it and matches it against `dumps.toml`. Read-only. `python3 -m pytest tests`.
-
-Not affiliated with or endorsed by Bandai Namco Entertainment, Sony Interactive Entertainment, Nintendo or any game publisher or developer. This project contains no game files; you bring your own copy of the game.
+- `ps1/`, `psp/`: three-line mains linked with `ps1rt` / `psprt` of `ps2recomp`; the code is generated from the image by `top prepare`.
+- `tools/top.py` (`scripts/top`): the entry point. `tools/dump_identify.py dumps.toml <file-or-folder>...`: reads the header of a ROM or disc image, hashes it and matches it against `dumps.toml` (read-only). `tools/check_docs.py`: links, paths, status and manifest consistency. `tools/synth_rom.py`: tiny synthetic ROMs for smoke tests.
+- `python3 -m pytest tests`. CI: `.github/workflows/ci.yml` (Linux and Windows), packaging: `scripts/package.sh`, `.github/workflows/release.yml`. Engines: `snes-core`, `nds-core` (branch `gba`) and `ps2recomp`, see `docs/adr/`. Per-platform findings and the order of work: `docs/platforms.md`.
 
 ## AI assistance
 
 This project is developed with the help of AI coding assistants (large language models). A large part of the code, tests, documentation and issues is written by AI agents; the maintainer directs the work and reviews it. The result can still contain mistakes: check what matters to you before relying on it. Generated code is under the same licence as the rest of the repository.
 
-License: GPL v3 (`LICENSE`). Contributions: `CONTRIBUTING.md`.
+License: GPL v3 (`LICENSE`). Contributions: `CONTRIBUTING.md` (sign-off required, `DCO`).

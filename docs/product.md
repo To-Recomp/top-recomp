@@ -1,0 +1,82 @@
+# The product: preparing and playing from your own image
+
+`top-recomp` ships no game. A player brings a ROM or disc image of a release listed in `dumps.toml`; the game's code is
+recompiled **on their machine** from that image, and only then runs. This page is the contract between the repository, the
+release archive, the `top` entry point and the To-Recomp launcher.
+
+## Entry point
+
+```
+scripts/top identify <file>...     # Linux/macOS shell; scripts/top.ps1 or scripts/top.cmd on Windows
+scripts/top doctor [<file> | --platform sfc|gba|ps1|psp]
+scripts/top prepare <file> [--data DIR] [--jobs N] [--force] [--interpreter-only] [--module-file FILE] [--keep-build]
+scripts/top run <file> [--data DIR] [--scale N] [--fullscreen] [--no-audio] [-- <options of the player>]
+```
+
+All four are `tools/top.py` (standard library only, Python 3.11+); the three wrappers only find a Python. A Windows release
+archive carries its own (`runtime/python`, the python.org embeddable build), so a Windows player needs no Python.
+
+- **identify** reads the header (SNES/GBA header, ISO 9660 volume, `PARAM.SFO`, boot executable), hashes the file and matches
+  it against `dumps.toml`; it says the release, the status (`docs/status.md`) and whether the exact image is known. It never writes
+  and never decrypts. Exit status 1 when the file is not a listed Phantasia release.
+- **doctor** says, per platform, whether `prepare` can work here and what is missing (see the table below).
+- **prepare** builds the player for that image into the data folder and writes `prepared.json` there. The platform and the
+  configuration (`config/<profile>.cfg`) come from the image, not from options.
+- **run** starts the prepared game on the same image, with saves in the data folder.
+
+Data folder: `--data`, else `$RECOMPLAUNCHER_DATA`, else `$TOP_DATA`, else `~/.local/share/top-recomp`
+(`%LOCALAPPDATA%\top-recomp` on Windows). It holds `bin/top-game`, `prepared.json`, `saves/` and, while preparing, `build/`
+(removed afterwards unless `--keep-build`). One data folder holds one prepared game; use several `--data` for several games.
+
+## What `prepare` needs on the player's machine
+
+| Platform | What `prepare` does | Needs on the player's machine |
+| --- | --- | --- |
+| SFC, GBA (Europe) | `cargo build` of `top-sfc` / `top-gba` with the image lifted by `build.rs` into native code | A Rust toolchain (rustup), the engine sources (`engine/` of a release archive, else the sibling checkouts of a development tree), network for crates.io once, about 3 / 6 GiB of scratch space and 2 / 4 GiB of memory |
+| SFC, GBA, **without** a Rust toolchain | Installs the prebuilt interpreter-only player of the archive (`bin/`) | Nothing. Same game, same save format; the lifted build is bit-identical to the interpreter (docs/sfc.md, docs/gba.md) and on SFC no faster |
+| GBA Japan, USA; any other dump of SFC/GBA | Installs the prebuilt interpreter-only player (the lifted blocks are bound to the dump they were harvested from) | Nothing |
+| PlayStation | Builds `ps1-gen` from `ps2recomp`, expands the packed overlays of `DAT/DATA.BIN`, generates C++ from the disc, compiles it with the runtime into `top-game` | cmake 3.20+, a C++17 compiler (g++/clang++; Visual Studio Build Tools with "Desktop development with C++" on Windows), the `ps2recomp` sources (`engine/ps2recomp` of an archive), network once for SDL2 unless it is installed, about 6 GiB of scratch space, 4 GiB of memory |
+| PSP | Builds `psp-gen`, generates C++ from `PSP_GAME/SYSDIR/BOOT.BIN` of the image, compiles it | Same as PlayStation |
+
+Measured on the maintainer's machine (16 threads, ccache warm, cold build directory, `--jobs 4`): SFC lifted 3 min, GBA Europe lifted 3 min 45 s, PlayStation 1 min 56 s, PSP 2 min 43 s; the bundled-player path takes a second. Run `top prepare` on a laptop and expect several times that.
+
+So: **PlayStation and PSP need a C++ toolchain on the player's machine** (the game's code is generated C++ that must be
+compiled); SFC and GBA need a Rust toolchain only to get the lifted build, not to play. No bundled compiler exists yet;
+`top doctor` is the check, and it names what to install. Retail *Narikiri Dungeon X* (a different game) needs a decrypted
+executable supplied by the player (`--module-file`); this repository never decrypts anything.
+
+## Launcher
+
+`packaging/recomplauncher.json` (copied to the archive root) is the manifest of the To-Recomp launcher: one input (`game`: `.sfc`
+`.smc` `.gba` `.cue` `.iso`), `prepare` = `top prepare {input:game} --data {data}`, `start` = `top run {input:game} --data {data}`,
+`saves` = `{data}/saves`, and three launcher settings passed to `top run` (window size, full screen, sound; the platforms that
+cannot honour one say so in `game.log`). `prepare` prints the launcher's step lines (`progress`, `release <id> <status> <title>`,
+`warn`, `result failed`) when `RECOMPLAUNCHER` is set. Each platform is one launcher instance with its own data folder; the
+image is read again at every start (a disc is hundreds of megabytes, so it is not copied: `keeps_copy` is false).
+
+## Release archive
+
+`scripts/package.sh <linux|windows> <version>` makes `top-recomp-<version>-<os>-x86_64.(tar.gz|zip)` plus `SHA256SUMS`:
+
+- tracked files of this repository only (`git archive`): sources of `sfc/ gba/ ps1/ psp/`, `config/` (addresses only), `tools/`,
+  `scripts/`, `docs/`, `dumps.toml`, `recomplauncher.json`, `README.md`, `LICENSE`, `VERSION`;
+- `bin/top-sfc`, `bin/top-gba`: the interpreter-only players, built without a ROM, so no game byte is inside;
+- `engine/snes-core`, `engine/nds-core`, `engine/ps2recomp` (tracked files of the pinned commits, with their revisions in
+  `engine/REVISIONS`), with the players' path dependencies rewritten to point there;
+- Windows: `runtime/python`, the python.org embeddable Python (the release workflow checks its SHA-256).
+
+`package.sh` stops when any file name in the result looks game-derived (images, ROM extensions, `generated/`, saves). The
+`Release` workflow (`.github/workflows/release.yml`) runs it for both OSes on a `v*` tag or by hand, smoke-tests the unpacked archive on
+synthetic ROMs (`tools/synth_rom.py`) and publishes only on a tag. Tags and releases are made by the owner.
+
+## CI
+
+`.github/workflows/ci.yml` (Linux and Windows): `pytest tests` (tools, `top`, packaging), `tools/check_docs.py` (links, repository
+paths named in the docs, `dumps.toml` against `docs/status.md` and the README table, the launcher manifest), then the Rust players
+built interpreter-only, `cargo test`, and each started headless on a synthetic ROM. The `players` job and the release build need the
+private repositories `To-Recomp/snes-core` and `To-Recomp/nds-core` (branch `gba`), which the workflow token cannot read, so they
+need the repository secret **`TOP_RECOMP_ENGINE_TOKEN`**: a fine-grained personal access token with resource owner `To-Recomp`,
+repositories `snes-core` and `nds-core`, permission *Contents: Read-only* (`gh secret set TOP_RECOMP_ENGINE_TOKEN --repo
+To-Recomp/top-recomp`). Without it the job prints a notice and is skipped; a tag build refuses to publish. `dco.yml` rejects
+a pull request with an unsigned commit. The PlayStation and PSP players are not built in CI: they need a disc to generate code
+from (the generator and runtime are tested by `ps2recomp`'s own CI).

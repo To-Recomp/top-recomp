@@ -3,7 +3,7 @@
 # identical; --verify additionally replays every N-th recompiled block on the interpreter and compares CPU, memory and cycles.
 #
 # usage: tools/gba_verify.sh PLAYER ROM WORK_DIR
-#   PLAYER    `top-gba` built with the ROM lifted (see scripts/prepare-gba.sh)
+#   PLAYER    `top-gba` built with the ROM lifted (see `top prepare`)
 #   ROM       the EU dump (AN8P)
 #   WORK_DIR  scratch directory (scripts, a scratch save, the table), never next to the ROM
 # Prints one line per script: frames, hashes, lifted share of CPU cycles and fps of both runs; exits 1 on any mismatch.

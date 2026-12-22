@@ -1,0 +1,129 @@
+name: CI
+
+# What runs without any game data, on Linux and Windows:
+#   python  - the tests of tools/ and of the `top` entry point, the documentation and manifest checks (tools/check_docs.py);
+#   players - the Rust players (top-sfc, top-gba) built interpreter-only, their cargo tests, and a headless start of each on a
+#             synthetic ROM (tools/synth_rom.py, no game bytes).
+# The players depend on the engine repositories To-Recomp/snes-core and To-Recomp/nds-core (branch gba), which are private:
+# the workflow token cannot read them. The `players` job needs the repository secret TOP_RECOMP_ENGINE_TOKEN (a fine-grained
+# personal access token, resource owner To-Recomp, repositories snes-core and nds-core, permission Contents: read). Without it
+# (the secret is not set, or the run comes from a fork) the job says so and is skipped, not failed. docs/product.md, "CI".
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: python (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - name: Tests
+        run: python -m pytest tests -q
+      - name: Documentation and manifest checks
+        run: python tools/check_docs.py
+      - name: top (entry point) on a synthetic ROM
+        shell: bash
+        run: |
+          python tools/synth_rom.py gba "$RUNNER_TEMP/synthetic.gba"
+          python tools/top.py identify "$RUNNER_TEMP/synthetic.gba" || true   # not a Phantasia image: exit status 1 is the expected answer
+          python tools/top.py doctor
+
+  # The Windows wrappers a player (and the launcher) starts: PowerShell and the .cmd that calls it.
+  windows-entry-point:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: top.ps1 and top.cmd
+        shell: pwsh
+        run: |
+          python tools/synth_rom.py gba "$env:RUNNER_TEMP\synthetic.gba"
+          .\scripts\top.ps1 --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # a ROM of another game: identify prints "release: unknown" and exits 1
+          $out = .\scripts\top.ps1 identify "$env:RUNNER_TEMP\synthetic.gba"
+          Write-Host ($out -join "`n")
+          if ($LASTEXITCODE -ne 1 -or -not ($out -match "release: unknown")) { throw "identify through top.ps1 gave exit status $LASTEXITCODE" }
+          # the .cmd the launcher starts: same answer
+          $out = cmd /c "scripts\top.cmd identify $env:RUNNER_TEMP\synthetic.gba"
+          if ($LASTEXITCODE -ne 1 -or -not ($out -match "release: unknown")) { throw "identify through top.cmd gave exit status $LASTEXITCODE" }
+          exit 0
+
+  players:
+    name: players (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      ENGINE_TOKEN: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Engine access
+        id: engines
+        run: |
+          if [ -n "$ENGINE_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=players skipped::TOP_RECOMP_ENGINE_TOKEN is not set (or this run comes from a fork): the private engine repositories snes-core and nds-core cannot be checked out, so the Rust players were not built. See docs/product.md, section CI."
+          fi
+      # The players find their engines by relative path: <workspace>/top/top-recomp/sfc/../../../snes-core.
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: top/top-recomp
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: To-Recomp/snes-core
+          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
+          path: snes-core
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: To-Recomp/nds-core
+          ref: gba
+          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
+          path: nds-core
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: "Build (no ROM, interpreter only) and test"
+        if: steps.engines.outputs.available == 'true'
+        working-directory: top/top-recomp
+        run: |
+          cargo build --release -j4 -p top-sfc -p top-gba
+          cargo test --release -j4 --workspace
+      - name: Start each player headless on a synthetic ROM
+        if: steps.engines.outputs.available == 'true'
+        working-directory: top/top-recomp
+        run: |
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          python tools/synth_rom.py sfc "$RUNNER_TEMP/synthetic.sfc"
+          python tools/synth_rom.py gba "$RUNNER_TEMP/synthetic.gba"
+          target/release/top-sfc$exe "$RUNNER_TEMP/synthetic.sfc" --headless --frames 120 --stats
+          target/release/top-gba$exe "$RUNNER_TEMP/synthetic.gba" --headless --frames 120 --stats

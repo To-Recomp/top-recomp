@@ -6,7 +6,13 @@
 #                      recognise it; the patch and the base image are never distributed here.
 #
 # A release is the unit the launcher installs: one platform and one region/edition.
-# status: "planned" (nothing done), "analysis" (header and executable inspected), "alpha" (boots).
+# status (one word per release, defined in docs/status.md):
+#   "planned"   nothing runs; analysis at most.
+#   "alpha"     boots from the player's own image and plays a stretch (title to the first walkable map or further), with known gaps.
+#   "beta"      plays from the start to the end of the game without known blockers.
+#   "stable"    beta plus verified saves, sound and controls on every supported OS.
+# profile = the name of the prepare configuration (config/<profile>.cfg for the PlayStation releases); `top prepare` reads it.
+# module_file = true: the image's executable is encrypted and the player supplies a decrypted copy (never made or bundled here).
 
 format = 1
 
@@ -15,7 +21,7 @@ id = "sfc-jp"
 platform = "super-famicom"
 region = "Japan"
 title = "Tales of Phantasia"
-status = "planned"
+status = "alpha"
 cpu = "65816"
 
 [[release.dump]]
@@ -25,13 +31,14 @@ source = "No-Intro"
 size = 6291456
 crc32 = "E9946B84"
 sha1 = "fdecb234f416eb1cc1924e4f3d52c080c5bcd8d0"
+profile = "sfc-jp"
 
 [[release]]
 id = "ps1-jp"
 platform = "playstation"
 region = "Japan"
 title = "Tales of Phantasia"
-status = "planned"
+status = "alpha"
 cpu = "R3000A"
 
 [[release.dump]]
@@ -42,6 +49,7 @@ redump_id = 151
 serial = "SLPS-01770"            # also SLPS-91210 (PlayStation the Best), same image
 size = 612778320
 sha1 = "7d182ea8ce547ad3b10229a5fae45fbcd27d950a"
+profile = "ps1-jp"
 
 [[release.dump]]
 name = "Tales of Phantasia (English by Absolute Zero v1)"
@@ -49,13 +57,14 @@ kind = "translation"
 source = "patched Redump 151"
 size = 672716688
 sha1 = "b0ededcf5aea9f5759e051cd11b8320360b8a28c"
+profile = "ps1-jp-en-az"
 
 [[release]]
 id = "gba-eu"
 platform = "game-boy-advance"
 region = "Europe"
 title = "Tales of Phantasia"
-status = "planned"
+status = "alpha"
 cpu = "ARM7TDMI"
 
 [[release.dump]]
@@ -66,8 +75,44 @@ serial = "AN8P"
 size = 16777216
 crc32 = "FA172A4A"
 sha1 = "2cc3c21c99c48dc445f499e6cc8aa9b90b2c795b"
+profile = "gba-eu"
 
-# The Japanese (AN8J) and USA (AN8E) GBA releases are in the catalog but not in the owner's library: no hash yet.
+# The Japanese (AN8J) and USA (AN8E) GBA releases are in the owner's library (8 MiB each, header checksums valid) but
+# have no No-Intro file next to them: the hashes below are of those files, not verified against a database. They run
+# on the interpreter only (the lifted blocks are bound to the AN8P dump).
+[[release]]
+id = "gba-jp"
+platform = "game-boy-advance"
+region = "Japan"
+title = "Tales of Phantasia"
+status = "alpha"
+cpu = "ARM7TDMI"
+
+[[release.dump]]
+name = "Tales of Phantasia (Japan)"
+kind = "retail"
+source = "unverified"
+serial = "AN8J"
+size = 8388608
+sha1 = "77823c36966c2330628ca2f03fcf681a1d3f9afa"
+profile = "gba-jp"
+
+[[release]]
+id = "gba-us"
+platform = "game-boy-advance"
+region = "USA"
+title = "Tales of Phantasia"
+status = "alpha"
+cpu = "ARM7TDMI"
+
+[[release.dump]]
+name = "Tales of Phantasia (USA, Australia)"
+kind = "retail"
+source = "unverified"
+serial = "AN8E"
+size = 8388608
+sha1 = "262e9393119cb1991a27a3ddd5a070ae3c60cee9"
+profile = "gba-us"
 
 [[release]]
 id = "psp-jp-fve"
@@ -86,6 +131,7 @@ serial = "ULJS-00079"            # also ULJS-19016 (PSP the Best)
 size = 507183104
 crc32 = "FFB3C3C1"
 sha1 = "dbdd4bd45dea91511053b805704dd8cf3755b3c5"
+profile = "psp-jp-fve"
 
 # Narikiri Dungeon X is a different game (a Tales dungeon crawler spin-off built on the Phantasia cast) that the
 # owner keeps in the Phantasia folder. Kept as its own release so it is never taken for the PSP port above.
@@ -94,7 +140,7 @@ id = "psp-jp-ndx"
 platform = "playstation-portable"
 region = "Japan"
 title = "Tales of Phantasia: Narikiri Dungeon X"
-status = "partial"   # English translations play to the first walkable map; v0.04 reaches its first field; retail needs a player-supplied decrypted EBOOT.BIN (untested)
+status = "alpha"   # English translations play to the first walkable map; v0.04 reaches its first field; retail needs a player-supplied decrypted EBOOT.BIN (untested)
 cpu = "Allegrex"
 
 [[release.dump]]
@@ -106,6 +152,8 @@ serial = "ULJS-00293"
 size = 1171161088
 crc32 = "4841790E"
 sha1 = "a8ba8878c6d626806518b8a538d19094e1062ca9"
+profile = "psp-jp-ndx"
+module_file = true
 
 [[release.dump]]
 name = "Tales of Phantasia - Narikiri Dungeon X (Japan) (v1.01) (PSP) (PSN)"
@@ -113,6 +161,8 @@ kind = "retail"
 source = "unverified"
 size = 1171161088
 sha1 = "a0dd729f52a7876bb143a07bd34ff3694a81b948"
+profile = "psp-jp-ndx"
+module_file = true
 
 [[release.dump]]
 name = "Tales of Phantasia - Narikiri Dungeon X (v0.04)"
@@ -120,6 +170,7 @@ kind = "prototype"               # pre-release build; its EBOOT.BIN is a plain E
 source = "unverified"
 size = 1171202048
 sha1 = "1085fe6cf3ed4b7abc2d97090b2592c19e17106e"
+profile = "psp-jp-ndx-v004"
 
 [[release.dump]]
 name = "Tales of Phantasia X (J) [T+Eng v1.1 Life Bottle]"
@@ -127,6 +178,7 @@ kind = "translation"
 source = "patched ULJS-00293"
 size = 352358400
 sha1 = "1fd175409a1bfae991ab35863b07890e327ce2ab"
+profile = "psp-jp-ndx-en"
 
 [[release.dump]]
 name = "Tales of Phantasia Narikiri Dungeon X (English v1.2)"
@@ -134,3 +186,4 @@ kind = "translation"
 source = "patched ULJS-00293"
 size = 352358400
 sha1 = "0c987524efd054e0f49e42f69d933ebc8199139e"
+profile = "psp-jp-ndx-en"

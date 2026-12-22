@@ -1,0 +1,141 @@
+{
+  "format": 1,
+  "repo": "To-Recomp/top-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Tales of Phantasia ROM or disc image",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "sfc",
+            "smc",
+            "gba",
+            "cue",
+            "iso"
+          ]
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": [
+      "scripts/top.cmd",
+      "scripts/top"
+    ],
+    "args": [
+      "prepare",
+      "{input:game}",
+      "--data",
+      "{data}"
+    ],
+    "label": "Checking the image and building the player on this computer (SFC and GBA: a few minutes with a Rust toolchain, seconds without; PlayStation and PSP: compiles C++, needs cmake and a compiler)",
+    "done": [
+      "{data}/prepared.json"
+    ],
+    "keeps_copy": false
+  },
+  "start": {
+    "program": [
+      "scripts/top.cmd",
+      "scripts/top"
+    ],
+    "args": [
+      "run",
+      "{input:game}",
+      "--data",
+      "{data}"
+    ]
+  },
+  "saves": [
+    "{data}/saves"
+  ],
+  "settings": [
+    {
+      "id": "scale",
+      "label": "Window size",
+      "tab": "Display",
+      "group": "Display",
+      "help": "Super Famicom and Game Boy Advance: the window is the game's picture times this number. The PlayStation and PSP players open a window of fixed size for now.",
+      "in": "args",
+      "choices": [
+        {
+          "label": "Default",
+          "args": []
+        },
+        {
+          "label": "2x",
+          "args": [
+            "--scale",
+            "2"
+          ]
+        },
+        {
+          "label": "3x",
+          "args": [
+            "--scale",
+            "3"
+          ]
+        },
+        {
+          "label": "4x",
+          "args": [
+            "--scale",
+            "4"
+          ]
+        },
+        {
+          "label": "5x",
+          "args": [
+            "--scale",
+            "5"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fullscreen",
+      "label": "Full screen",
+      "tab": "Display",
+      "group": "Display",
+      "control": "toggle",
+      "in": "args",
+      "help": "Super Famicom only for now; the other players ignore it and say so in game.log.",
+      "choices": [
+        {
+          "label": "Off",
+          "args": []
+        },
+        {
+          "label": "On",
+          "args": [
+            "--fullscreen"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sound",
+      "label": "Sound",
+      "tab": "Audio",
+      "group": "Audio",
+      "control": "segmented",
+      "in": "args",
+      "help": "Off starts the Super Famicom and Game Boy Advance players without audio output (a device that cannot be opened is never fatal). The PlayStation and PSP players ignore it.",
+      "choices": [
+        {
+          "label": "On",
+          "args": []
+        },
+        {
+          "label": "Off",
+          "args": [
+            "--no-audio"
+          ]
+        }
+      ]
+    }
+  ]
+}
