@@ -63,7 +63,7 @@ jobs:
           Set-Content scripts\v2.ps1 ($t -replace '& \$py @pyArgs \(Join-Path \$root "tools\\top.py"\) @args', '$sc = Join-Path $root "tools\top.py"; & $py @pyArgs $sc @args')
           Set-Content scripts\v3.ps1 ($t -replace '& \$py @pyArgs \(Join-Path \$root "tools\\top.py"\) @args', '& $py @pyArgs (Join-Path $root "tools\top.py") @args | Out-Host')
           Set-Content scripts\v4.ps1 ($t -replace '2>\$null', '')
-          foreach ($v in 1..4) { Write-Host "V$v : $(.\scripts\v$v.ps1 --version)" }
+          foreach ($v in 1..4) { Write-Host "V$v : $(& ".\scripts\v$v.ps1" --version)" }
           .\scripts\top.ps1 --version | Write-Host
           Write-Host "version exit status: $LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { exit 1 }
