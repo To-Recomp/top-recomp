@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tales of Phantasia (PSP, Full Voice Edition): runs the code generated from the player's disc (generated/psp-*, see scripts/prepare-psp.sh) on psprt.
+// Tales of Phantasia (PSP, Full Voice Edition): runs the code generated from the player's disc (generated/psp-*, see `top prepare`) on psprt.
 #include "game.hpp"
 #include "runner.hpp"
 

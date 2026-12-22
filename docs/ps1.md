@@ -1,15 +1,15 @@
 # PlayStation: recompiled on ps2recomp's `ps1rt`
 
-Tales of Phantasia (`ps1-jp`, Redump 151) runs as code generated from the player's disc by `ps1-gen` on the runtime `ps1rt` of `ps2recomp` (branch `feat/ps1-front-end`), the PS1 front end written for Tales of Eternia. This repository only holds what is specific to Phantasia: `config/ps1-jp.cfg`, `config/ps1.toml`, `ps1/` (a three-line `main`) and `scripts/prepare-ps1.sh`. Decision: `docs/adr/0004-ps1-reuses-ps2recomp-ps1rt.md`.
+Tales of Phantasia (`ps1-jp`, Redump 151) runs as code generated from the player's disc by `ps1-gen` on the runtime `ps1rt` of `ps2recomp` (branch `feat/ps1-front-end`), the PS1 front end written for Tales of Eternia. This repository only holds what is specific to Phantasia: `config/ps1-jp.cfg`, `config/ps1.toml`, `ps1/` (a three-line `main`) and `tools/top.py` (`scripts/top prepare`). Decision: `docs/adr/0004-ps1-reuses-ps2recomp-ps1rt.md`.
 
 ## Use
 
 ```
-scripts/prepare-ps1.sh "<disc>.cue" [build-dir]        # build-dir defaults to /var/tmp/top-ps1-build
-<build-dir>/game-ps1-jp/top_ps1 --disc "<disc>.cue" --memcard-a <card.mcd>
+scripts/top prepare "<disc>.cue" [--data DIR]           # DIR defaults to the user data folder (docs/product.md)
+scripts/top run "<disc>.cue" [--data DIR]
 ```
 
-`prepare-ps1.sh` builds `ps1-gen`, generates C++ from `SLPS_017.70` on the disc into `generated/ps1-jp/` (gitignored) and builds `top_ps1`. It needs a `ps2recomp` checkout next to this repository (`PS2RECOMP_DIR` overrides). Nothing is written next to the disc. `RELEASE=ps1-jp-en-az` selects the English patch's config (see below).
+`top prepare` builds `ps1-gen`, generates C++ from `SLPS_017.70` on the disc into the data folder's build tree, builds `top_ps1` and installs it as `<data>/bin/top-game`, then deletes the build tree. It needs cmake, a C++17 compiler and the `ps2recomp` sources (a checkout next to this repository, `PS2RECOMP_DIR`, or `engine/ps2recomp` of a release archive). Nothing is written next to the disc. The image decides the config: the retail disc gets `config/ps1-jp.cfg`, the Absolute Zero English patch `config/ps1-jp-en-az.cfg` (see below). The memory card is `<data>/saves/<profile>.mcd`; by hand: `top_ps1 --disc "<disc>.cue" --memcard-a <card.mcd>`.
 
 Headless options of the runner (`ps1rt/runner/runner.hpp`): `--frames N`, `--press FRAME:BUTTON[+BUTTON]:HOLD`, `--shot`, `--shot-every N:PREFIX`, `--dump-ram`, `--interpret` (no generated code), `--hash-log PATH` (picture hash, audio hash and cycles per frame), `--memcard-a PATH`. With SDL2 at build time a window opens instead.
 
@@ -36,7 +36,7 @@ On a scripted session (name entry, opening battle, credits, prologue, Toltus, th
 
 ## English patch (Absolute Zero v1)
 
-`ticket #3` assumed the patched image carries the same executable. It does not: `SLPS_017.70` differs from the retail one in 73 085 bytes (1566 functions, 2 invalid words reached), so it needs its own generated code (`config/ps1-jp-en-az.cfg`, `RELEASE=ps1-jp-en-az`). It generates and builds, but the game does not get past start-up: with generated code and with `--interpret` alike it sits in the libgpu vertical-blank wait and never reaches the first CD command, the interrupt handler chain is registered over and over. Cause found later: the patch's libpad only accepts a digital pad (id 0x41) and `ps1rt` answered as an analog DualShock, so the game ran but read no buttons (it was not stalled: the vertical-blank counter advanced). With the DualShock starting in digital mode (ps2recomp ADR/PR 'a DualShock powers up in digital mode') the patched disc plays from the preference screen, patch notice, Namco logo and title to name entry (pictures looked at).
+`ticket #3` assumed the patched image carries the same executable. It does not: `SLPS_017.70` differs from the retail one in 73 085 bytes (1566 functions, 2 invalid words reached), so it needs its own generated code (`config/ps1-jp-en-az.cfg`, the `ps1-jp-en-az` profile, picked by `top prepare` from the image). It generates and builds, but the game does not get past start-up: with generated code and with `--interpret` alike it sits in the libgpu vertical-blank wait and never reaches the first CD command, the interrupt handler chain is registered over and over. Cause found later: the patch's libpad only accepts a digital pad (id 0x41) and `ps1rt` answered as an analog DualShock, so the game ran but read no buttons (it was not stalled: the vertical-blank counter advanced). With the DualShock starting in digital mode (ps2recomp ADR/PR 'a DualShock powers up in digital mode') the patched disc plays from the preference screen, patch notice, Namco logo and title to name entry (pictures looked at).
 
 ## What was verified
 

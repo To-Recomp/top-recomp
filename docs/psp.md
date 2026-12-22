@@ -1,15 +1,15 @@
 # PlayStation Portable: recompiled on ps2recomp's `psprt`
 
-Tales of Phantasia, Full Voice Edition (`psp-jp-fve`, Redump 33038, ULJS-00079 / ULJS-19016) runs as code generated from the player's disc by `psp-gen` on the runtime `psprt` of `ps2recomp` (branch `feat/psp-top`). This repository only holds what is specific to the game: `config/psp-jp-fve.cfg`, `config/psp.toml`, `psp/` (a three-line `main`) and `scripts/prepare-psp.sh`. Decision: `docs/adr/0005-psp-engine-psprt.md`.
+Tales of Phantasia, Full Voice Edition (`psp-jp-fve`, Redump 33038, ULJS-00079 / ULJS-19016) runs as code generated from the player's disc by `psp-gen` on the runtime `psprt` of `ps2recomp` (branch `feat/psp-top`). This repository only holds what is specific to the game: `config/psp-jp-fve.cfg`, `config/psp.toml`, `psp/` (a three-line `main`) and `tools/top.py` (`scripts/top prepare`). Decision: `docs/adr/0005-psp-engine-psprt.md`.
 
 ## Use
 
 ```
-scripts/prepare-psp.sh "<disc>.iso" [build-dir]        # build-dir defaults to /var/tmp/top-psp-build
-<build-dir>/game-psp-jp-fve/top_psp --disc "<disc>.iso" --ms-root <dir>
+scripts/top prepare "<disc>.iso" [--data DIR]           # DIR defaults to the user data folder (docs/product.md)
+scripts/top run "<disc>.iso" [--data DIR]
 ```
 
-`prepare-psp.sh` builds `psp-gen`, reads `PSP_GAME/SYSDIR/BOOT.BIN` out of the ISO in place, generates C++ into `generated/psp-jp-fve/` (gitignored) and builds `top_psp`. It needs a `ps2recomp` checkout next to this repository (`PS2RECOMP_DIR` overrides), cmake and a C++17 compiler. Nothing is extracted or written next to the disc; at run time the game reads its files from the same image (`disc0:` / `umd0:`). `--ms-root` is a host directory that stands for the memory stick (`ms0:`): save data lives in `<dir>/PSP/SAVEDATA`.
+`top prepare` builds `psp-gen`, reads `PSP_GAME/SYSDIR/BOOT.BIN` out of the ISO in place, generates C++ into the data folder's build tree and builds `top_psp`, installed as `<data>/bin/top-game` (the build tree is deleted afterwards). It needs a `ps2recomp` checkout next to this repository (`PS2RECOMP_DIR` overrides, or `engine/ps2recomp` of a release archive), cmake and a C++17 compiler. The image decides the config (`config/<profile>.cfg`); the retail Narikiri Dungeon X needs `--module-file <decrypted EBOOT.BIN>`. The memory stick folder is `<data>/saves/<profile>-memstick`; by hand: `top_psp --disc "<disc>.iso" --ms-root <dir>`. Nothing is extracted or written next to the disc; at run time the game reads its files from the same image (`disc0:` / `umd0:`). `--ms-root` is a host directory that stands for the memory stick (`ms0:`): save data lives in `<dir>/PSP/SAVEDATA`.
 
 Headless options of the runner (`psprt/runner/runner.hpp`): `--frames N`, `--press FRAME:BUTTON[+BUTTON]:HOLD` (`select start up right down left l r triangle circle cross square`), `--shot PATH`, `--shot-every N:PREFIX`, `--dump-ram PATH`, `--interpret` (no generated code), `--hash-log` (frame number and picture hash per frame on stdout), `--module-file FILE` (a plain module outside the image). Environment: `PSPRT_STATS=1` (GE command counts, HLE call counts, thread states at exit), `PSPRT_TRACE_HLE=1` with `PSPRT_TRACE_FROM=<frame>` (every kernel call with its return address), `PSPRT_TRACE_IO=1`, `PSPRT_GE_TRACE=<frame>` (every GE primitive). There is no window front end yet: the runner is headless only.
 
@@ -62,7 +62,7 @@ Input used: `start` at 1700, `circle` at 2000, `up` at 3300 (the hand cursor goe
 
 ## Differential check
 
-The generated code and the interpreter (`--interpret`) give identical picture hashes for the first 1000 frames (logos, no input). The synthetic end-to-end program (`psp_e2e`, built from `tests/e2e_psp_program.cpp`: two threads, a semaphore, delays, the Allegrex extras, FPU, VFPU) gives the same memory in both and the values worked out by hand.
+The generated code and the interpreter (`--interpret`) give identical picture hashes for the first 1000 frames (logos, no input). The synthetic end-to-end program (`psp_e2e`, built from `ps2recomp/tests/e2e_psp_program.cpp`: two threads, a semaphore, delays, the Allegrex extras, FPU, VFPU) gives the same memory in both and the values worked out by hand.
 
 ## Not verified / known gaps
 
@@ -79,9 +79,9 @@ Different game, same engine route. Which images can run:
 
 | Image | Module | Status |
 | --- | --- | --- |
-| prototype `v0.04` | `EBOOT.BIN`, plain relocatable PRX (`TOP_NARIKIRI_DUNGEON_R`) | `RELEASE=psp-jp-ndx-v004`: generates and boots: logos, its opening movie, the title "Tales of Phantasia X / Narikiri Dungeon" (PRESS BUTTON), then a 3D forest field with a first dialogue ("Little Fairy") around frame 4400 with scripted `start` at 2700 and `circle` presses; the former null call of `nuSound2Thread:Atrac3` was a `psprt` bug (a thread that ended lost its stack, and a restarted thread ran on memory the next `sceKernelCreateThread` reused; fixed: stacks live until `sceKernelDeleteThread`). With the fix and `start` at 2700 plus `circle` every ~45 frames: forest dialogue, church with Norn, title and credits, the Ethos house field with dialogue, and walking in the 3D field (frames up to 22500 looked at) |
-| English translations v1.1 and v1.2 (Life Bottle Productions) | `EBOOT.BIN`, plain relocatable PRX (`TOP`), different code in v1.1 and v1.2 | `RELEASE=psp-jp-ndx-en`: boots through the opening movie, title, menu, name entry, the opening battle, the time-travel credits animation and the prologue to the first walkable map (Toltus), with dialogue; see below |
-| retail ULJS-00293 v1.01, PSN image | `EBOOT.BIN` is `~PSP` encrypted, `BOOT.BIN` is zero-filled | never read. The player must supply the decrypted `EBOOT.BIN` made with a third-party tool on their own machine (for example the "dump decrypted EBOOT.BIN" function of PPSSPP or a PRX decrypter on a modded PSP) and run `MODULE_FILE=<file> RELEASE=psp-jp-ndx scripts/prepare-psp.sh <disc>.iso` then `top_psp --disc <disc>.iso --module-file <file>`. Not tested here: no decrypted retail file was available |
+| prototype `v0.04` | `EBOOT.BIN`, plain relocatable PRX (`TOP_NARIKIRI_DUNGEON_R`) | the `psp-jp-ndx-v004` profile (picked from the image by `top prepare`): generates and boots: logos, its opening movie, the title "Tales of Phantasia X / Narikiri Dungeon" (PRESS BUTTON), then a 3D forest field with a first dialogue ("Little Fairy") around frame 4400 with scripted `start` at 2700 and `circle` presses; the former null call of `nuSound2Thread:Atrac3` was a `psprt` bug (a thread that ended lost its stack, and a restarted thread ran on memory the next `sceKernelCreateThread` reused; fixed: stacks live until `sceKernelDeleteThread`). With the fix and `start` at 2700 plus `circle` every ~45 frames: forest dialogue, church with Norn, title and credits, the Ethos house field with dialogue, and walking in the 3D field (frames up to 22500 looked at) |
+| English translations v1.1 and v1.2 (Life Bottle Productions) | `EBOOT.BIN`, plain relocatable PRX (`TOP`), different code in v1.1 and v1.2 | the `psp-jp-ndx-en` profile (picked from the image by `top prepare`): boots through the opening movie, title, menu, name entry, the opening battle, the time-travel credits animation and the prologue to the first walkable map (Toltus), with dialogue; see below |
+| retail ULJS-00293 v1.01, PSN image | `EBOOT.BIN` is `~PSP` encrypted, `BOOT.BIN` is zero-filled | never read. The player must supply the decrypted `EBOOT.BIN` made with a third-party tool on their own machine (for example the "dump decrypted EBOOT.BIN" function of PPSSPP or a PRX decrypter on a modded PSP) and run `scripts/top prepare --module-file <file> <disc>.iso` then `top_psp --disc <disc>.iso --module-file <file>`. Not tested here: no decrypted retail file was available |
 
 The translations are the retail program patched by an `xdelta`; their `EBOOT.BIN` is relocatable, so `psp-gen` and `psprt` needed no new module format. Their patch code lives in `julian.dat`, which the game loads at run time into RAM (jumps from `.text` into `0x090c....`): that code runs in the interpreter, not in generated code.
 

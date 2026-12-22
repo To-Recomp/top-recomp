@@ -179,12 +179,13 @@ def disc_header(path: Path) -> dict:
     return info
 
 
-def identify(path: Path) -> dict:
+def identify(path: Path, with_hash: bool = True) -> dict:
+    """Header facts of one file; `with_hash=False` skips the whole-file SHA-1 (a disc image is up to 1 GiB)."""
     ext = path.suffix.lower()
     if ext == ".cue":
         bins = [p for p in path.parent.glob("*") if p.suffix.lower() == ".bin"]
         want = [b for b in bins if b.stem == path.stem] or bins
-        return identify(want[0]) if want else {"error": "no .bin next to the .cue"}
+        return identify(want[0], with_hash) if want else {"error": "no .bin next to the .cue"}
     info: dict = {"file": str(path), "size": path.stat().st_size}
     if ext in SNES_EXT:
         data = path.read_bytes()
@@ -199,7 +200,8 @@ def identify(path: Path) -> dict:
     else:
         info["error"] = f"unsupported extension {ext or '(none)'}"
         return info
-    info["sha1"] = sha1_of(path)
+    if with_hash:
+        info["sha1"] = sha1_of(path)
     return info
 
 

@@ -9,10 +9,10 @@ endif()
 
 # ps2recomp (the To-Recomp checkout) provides ps1rt, the runner and ps1-gen.
 set(PS2RECOMP_DIR "${CMAKE_SOURCE_DIR}/../../ps2recomp" CACHE PATH "Path to the ps2recomp checkout")
-# Code generated from the player's own disc by scripts/prepare-ps1.sh (never committed): the library `game_recomp`.
+# Code generated from the player's own disc by `top prepare` (never committed): the library `game_recomp`.
 set(GENERATED_DIR "${CMAKE_SOURCE_DIR}/../generated/ps1-jp" CACHE PATH "Output of ps1-gen")
 if(NOT EXISTS "${GENERATED_DIR}/CMakeLists.txt")
-  message(FATAL_ERROR "No generated code in ${GENERATED_DIR}. Run scripts/prepare-ps1.sh first.")
+  message(FATAL_ERROR "No generated code in ${GENERATED_DIR}. Run `top prepare` first.")
 endif()
 
 add_subdirectory(${PS2RECOMP_DIR} ps2recomp EXCLUDE_FROM_ALL)

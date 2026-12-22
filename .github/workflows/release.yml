@@ -1,0 +1,216 @@
+name: Release
+
+# Pushing a tag vX.Y.Z (or vX.Y.Z-rc.N, published as a pre-release) builds the archives the To-Recomp launcher installs
+# (Linux .tar.gz, Windows .zip) and publishes both with SHA256SUMS in one GitHub release. workflow_dispatch builds them
+# without publishing. A pull request that touches the packaging does the same. Nothing here is run by hand or by an agent:
+# the owner pushes the tag.
+#
+# What an archive holds (scripts/package.sh): the code to prepare the game on the player's machine, the prebuilt
+# interpreter-only players (generic: no ROM was configured, so no game byte is inside), the engine sources the build needs
+# and the docs. Never a ROM, a disc, generated code or a save.
+#
+# The players are built from the private repositories snes-core and nds-core: the secret TOP_RECOMP_ENGINE_TOKEN (see
+# docs/product.md, "CI") is required. A tag build without it FAILS; a pull request or manual build without it is skipped.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/package.sh"
+      - "scripts/top*"
+      - "tools/top.py"
+      - "packaging/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  PYTHON_EMBED_VERSION: "3.12.10"
+  PYTHON_EMBED_SHA256: "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+
+jobs:
+  archive:
+    name: archive (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-22.04
+          - os: windows
+            runner: windows-latest
+    env:
+      ENGINE_TOKEN: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Engine access
+        id: engines
+        run: |
+          if [ -n "$ENGINE_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error title=release impossible::TOP_RECOMP_ENGINE_TOKEN is not set: the private repositories snes-core and nds-core cannot be checked out. docs/product.md, section CI."
+            exit 1
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=archive skipped::TOP_RECOMP_ENGINE_TOKEN is not set (or this run comes from a fork): nothing was built. docs/product.md, section CI."
+          fi
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: top/top-recomp
+          fetch-depth: 0
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: To-Recomp/snes-core
+          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
+          path: snes-core
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: To-Recomp/nds-core
+          ref: gba
+          token: ${{ secrets.TOP_RECOMP_ENGINE_TOKEN }}
+          path: nds-core
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: To-Recomp/ps2recomp
+          path: top/ps2recomp
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Version
+        if: steps.engines.outputs.available == 'true'
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-ci.${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # No ROM is configured (TOP_*_ROM unset, no config/local.toml in a fresh checkout): the players are interpreter-only and
+      # run any dump. The lifted players are built on the player's machine from their own image.
+      - name: Build the generic players
+        if: steps.engines.outputs.available == 'true'
+        working-directory: top/top-recomp
+        run: |
+          test ! -e config/local.toml
+          cargo build --release -j4 -p top-sfc -p top-gba
+
+      - name: Python for Windows players who have none
+        if: steps.engines.outputs.available == 'true' && matrix.os == 'windows'
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/python-embed.zip" "https://www.python.org/ftp/python/$PYTHON_EMBED_VERSION/python-$PYTHON_EMBED_VERSION-embed-amd64.zip"
+          echo "$PYTHON_EMBED_SHA256  $RUNNER_TEMP/python-embed.zip" | sha256sum -c -
+
+      - name: Package
+        if: steps.engines.outputs.available == 'true'
+        working-directory: top/top-recomp
+        run: |
+          embed=()
+          [ "${{ matrix.os }}" = windows ] && embed=(--python-embed "$RUNNER_TEMP/python-embed.zip")
+          scripts/package.sh "${{ matrix.os }}" "${{ steps.version.outputs.version }}" --out "$GITHUB_WORKSPACE/dist" \
+            --players target/release --snes-core ../../snes-core --nds-core ../../nds-core --ps2recomp ../ps2recomp "${embed[@]}"
+
+      - name: Check the archive
+        if: steps.engines.outputs.available == 'true'
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          ls -l
+          rm -rf "$RUNNER_TEMP/unpacked" && mkdir "$RUNNER_TEMP/unpacked"
+          python -c "import sys,tarfile,zipfile; f=sys.argv[1]; (zipfile.ZipFile(f) if f.endswith('.zip') else tarfile.open(f)).extractall(sys.argv[2])" ./top-recomp-* "$RUNNER_TEMP/unpacked"
+          p="$(echo "$RUNNER_TEMP"/unpacked/*)"
+          ls "$p" "$p/bin" "$p/engine"
+          cat "$p/engine/REVISIONS"
+          python -c "import json,sys; m=json.load(open(sys.argv[1])); assert m['start']['program'] and m['prepare']['done']" "$p/recomplauncher.json"
+          # The unpacked archive on a synthetic ROM: the entry point, the identification and the bundled players, with PATH
+          # reduced so that no toolchain of the runner can be used.
+          exe=""; [ "${{ matrix.os }}" = windows ] && exe=".exe"
+          python "$p/tools/synth_rom.py" sfc "$RUNNER_TEMP/s.sfc"
+          python "$p/tools/synth_rom.py" gba "$RUNNER_TEMP/s.gba"
+          "$p/bin/top-sfc$exe" "$RUNNER_TEMP/s.sfc" --headless --frames 120 --stats
+          "$p/bin/top-gba$exe" "$RUNNER_TEMP/s.gba" --headless --frames 120 --stats
+          if [ "${{ matrix.os }}" = linux ]; then
+            "$p/scripts/top" --version
+            "$p/scripts/top" doctor --platform sfc
+            "$p/scripts/top" doctor --platform gba
+          else
+            test -x "$p/runtime/python/python.exe"
+            "$p/runtime/python/python.exe" "$p/tools/top.py" --version
+            "$p/runtime/python/python.exe" "$p/tools/top.py" doctor --platform sfc
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$p/scripts/top.ps1")" --version
+          fi
+          # Nothing derived from a game may be in the archive.
+          if (cd "$RUNNER_TEMP/unpacked" && find . -type f | grep -Ei '\.(iso|cue|sfc|smc|gba|dol|pbp|cso|sav|srm|mcd)$|/generated/|/saves/'); then
+            echo "game-derived file in the archive"; exit 1
+          fi
+
+      - if: steps.engines.outputs.available == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: top-recomp-${{ matrix.os }}
+          path: |
+            dist/top-recomp-*
+          retention-days: 7
+
+  # One SHA256SUMS for both archives, assembled on every build so that publishing has nothing left to get wrong.
+  assets:
+    needs: archive
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v8
+        id: dl
+        continue-on-error: true
+        with:
+          pattern: top-recomp-*
+          merge-multiple: true
+          path: dist
+      - name: Assemble
+        id: assemble
+        run: |
+          if [ ! -d dist ]; then echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::no archive was built (see the archive job)"; exit 0; fi
+          cd dist
+          [ "$(ls top-recomp-*-linux-x86_64.tar.gz | wc -l)" = 1 ] || { echo "expected exactly one Linux archive"; exit 1; }
+          [ "$(ls top-recomp-*-windows-x86_64.zip | wc -l)" = 1 ] || { echo "expected exactly one Windows archive"; exit 1; }
+          [ "$(ls | wc -l)" = 2 ] || { echo "unexpected files in the release"; exit 1; }
+          sha256sum top-recomp-* > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "present=true" >> "$GITHUB_OUTPUT"
+      - if: steps.assemble.outputs.present == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: dist/*
+          retention-days: 7
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: assets
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=(--verify-tag --generate-notes)
+          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "top-recomp $GITHUB_REF_NAME" "${flags[@]}" dist/*
