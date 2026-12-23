@@ -118,7 +118,7 @@ class Session:
             r = self.proc.stdout.readline()
             if not r:
                 raise RuntimeError(f"player ended during '{line}'")
-            r = r.rstrip("\n")
+            r = r.rstrip("\r\n")
             if r == "ok":
                 break
             if r.startswith("err "):
