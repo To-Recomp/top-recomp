@@ -20,6 +20,7 @@ cov() { # name frames script [extra args]
     nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$W/scripts/$script" --coverage "$W/cov-$name.txt" "$@" > /dev/null
 }
 cov journey 38912 journey.txt
+cov story 43924 story.txt
 cov newgame 26000 newgame.txt
 for n in 1 2 3 4; do
     cov "lang-$n" 12000 "lang-$n.txt"

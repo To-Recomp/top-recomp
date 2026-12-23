@@ -59,6 +59,24 @@ class ScriptTests(unittest.TestCase):
         self.assertLessEqual(save[-1][0], gba_scripts.SAVE_DONE_FRAME)
         self.assertLess(save[-1][0], journey[len(save)][0])
 
+    def test_gba_story_is_a_valid_script_that_starts_with_the_journey_up_to_its_save(self):
+        story = parse(gba_scripts.journey_lines(path=gba_scripts.STORY))
+        frames = [f for f, _ in story]
+        self.assertEqual(frames, sorted(set(frames)), "strictly increasing frames")
+        self.assertTrue(all(m & ~0x3FF == 0 for _, m in story), "GBA keys are 10 bits")
+        self.assertLess(frames[-1], gba_scripts.STORY_FRAMES)
+        self.assertTrue(all(story[i][1] != story[i - 1][1] for i in range(1, len(story))), "only key changes are listed")
+
+        def changes(lines):  # the journey may repeat a mask; the story lists changes only
+            out = []
+            for f, m in lines:
+                if not out or out[-1][1] != m:
+                    out.append((f, m))
+            return out
+
+        save = changes(parse(gba_scripts.journey_lines(gba_scripts.SAVE_DONE_FRAME)))
+        self.assertEqual(story[1:len(save)], save[:-1])  # after the initial "1 0"; the cut ends the journey's last held key mid-way
+
     def test_gba_continue_script_starts_once_and_loads_data_one(self):
         ev = dict(parse(gba_scripts.taps(gba_scripts.continue_events())))
         self.assertEqual(ev[9000], 8)  # Start on the title screen
@@ -95,6 +113,14 @@ class CoverTests(unittest.TestCase):
         self.assertEqual(once, self.merge("\n".join(once), a))
         self.assertEqual(once, ["08000000 08000014 a", "08000200 08000212 t"])
 
+    def test_merge_joins_ram_windows_of_one_rom_copy_and_keeps_others_apart(self):
+        # one copy (RAM = ROM - 0x5004F6C): contained, 0x10 apart and 0x20 apart all merge into the hull; another copy
+        # (different offset) in the same RAM stretch and a far routine stay separate
+        a = "ram 03004308 1c8 08009274\nram 03004520 158 0800948c\n"
+        b = "ram 03004310 40 0800927c\nram 030044e0 20 0800944c\nram 03004600 80 0800957c\nram 03000100 40 08000300\n"
+        lines = self.merge(a, b)
+        self.assertEqual(lines, ["ram 03000100 40 08000300", "ram 03004308 370 08009274", "ram 03004600 80 0800957c"])
+        self.assertEqual(lines, self.merge("\n".join(lines), a))
 
 if __name__ == "__main__":
     unittest.main()

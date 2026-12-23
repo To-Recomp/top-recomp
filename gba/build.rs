@@ -36,6 +36,7 @@ fn main() {
         println!("cargo:rerun-if-changed={cover}");
         let text = std::fs::read_to_string(&cover).unwrap_or_default();
         opts.only = Some(nds_lift::gen::parse_coverage(&text).expect("bad cover file"));
+        opts.ram_windows = nds_lift::gen::parse_ram_windows(&text).expect("bad cover file");
     }
     match rom_path().and_then(|p| {
         println!("cargo:rerun-if-changed={}", p.display());
