@@ -107,9 +107,11 @@ class PspSession:
 
     def dump(self) -> bytes:
         """The whole main RAM (guest address RAM_BASE on)."""
-        with tempfile.NamedTemporaryFile(suffix=".ram") as f:
-            self._send(f"dump {f.name}")
-            return open(f.name, "rb").read()
+        with tempfile.TemporaryDirectory() as d:  # not NamedTemporaryFile: Windows will not let the player open it
+            path = os.path.join(d, "main.ram")
+            self._send(f"dump {path}")
+            with open(path, "rb") as f:
+                return f.read()
 
     def replay_args(self) -> list[str]:
         """The `--press` and `--poke` arguments that make a plain (non-control) run do what this session did: compare the generated code with
