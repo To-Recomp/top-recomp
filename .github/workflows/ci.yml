@@ -23,6 +23,7 @@ jobs:
   python:
     name: python (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +35,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install pytest
       - name: Tests
-        run: python -m pytest tests -q
+        run: python -m pytest tests -v --durations=10
       - name: Documentation and manifest checks
         run: python tools/check_docs.py
       - name: top (entry point) on a synthetic ROM
