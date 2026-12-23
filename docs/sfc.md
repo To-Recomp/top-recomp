@@ -1,6 +1,6 @@
 # SFC release (`sfc-jp`)
 
-The SFC port runs on `snes-core` (sibling repository, `../../snes-core`): the 65C816 interpreter, S-PPU, SPC700 and S-DSP, bus/DMA/timing, and the `snes-lift` recompiler. This repository holds only the game side: `sfc/` (build script and player binary), `config/sfc-jp.seeds`, `tools/sfc_scripts.py`.
+The SFC port runs on `snes-core` (sibling repository, `../../snes-core`): the 65C816 interpreter, S-PPU, SPC700 and S-DSP, bus/DMA/timing, and the `snes-lift` recompiler. This repository holds only the game side: `sfc/` (build script and player binary), `config/sfc-jp.seeds`, `tools/sfc_scripts.py`, `tools/sfc_session.py`.
 
 ## Build and run
 
@@ -147,4 +147,20 @@ Display setups seen at frame ends in these scenarios (about 60 distinct): BG mod
 
 Sound Mode: Down Down Start from the title; the top row holds the transport icons (play is the left one, A starts), R and L pick the next and previous of the 64 songs. Each song was recorded for 240 s from its start: no sample reaches the clip limit (largest peak 15 668 of 32 767), song 1 ends after 145 s, song 22 after 74 s, songs 43, 44 and 61 are 7 s jingles, all other songs loop. A finished song is exact silence (1 and 22) or a constant residue of at most 16 LSB (43, 44, 46, 61). Against an external reference renderer run locally from `.spc` snapshots taken mid-song (not part of this repository), the loudness envelopes of the 12 songs checked line up at lag 0 (20 ms resolution, correlation 0.75 to 0.98: no tempo drift over 38 s) with a constant level ratio of 1.32 to 1.38 that comes from the reference's output gain. About half of the snapshots restart silent in both renderers (notes held at the snapshot are only re-keyed by the song's next key-on), so those songs were not compared.
 
-Not reached: casters and spells in the field party (Mint joins by story script only; warping into her map shows the message without adding her), learned techs (Cress's tech list stays empty at LO 16, whether the game requires a story flag or an engine bug hides the names was not decided), real save points (the flag is poked), the inn, bosses other than the prologue battle.
+### Casters, techniques, bosses, inn, save points (found by play; cheats are named)
+
+`tools/sfc_session.py` drives snes-core's `session` example (the interpreter with a command prompt: `cargo build --release -p snes-frontend --examples` in `snes-core`) and writes save states that `top-sfc --load-state` runs lifted and `--interp`: `sfc_session.py scenario NAME --session BIN --rom ROM --out DIR [--lock FILE]`, NAME = `field` (played from power-on by the `field` script, no cheat), `world` (map change by warp: cheat), `casters` (Mint and Arche added by the game's own join routine, techniques and spells flagged learned: cheat), `boss` (casters, EXP poked so the party is at level 43, then a chosen enemy group: cheats), `inn` (warp into the Euclid inn: cheat), `save` (world map, where the game enables Save itself). Save states, pictures and dumps derive from the game: keep them out of git. Tests: `tests/test_sfc_session.py` (stand-in session, no game data).
+
+| What | Where |
+| --- | --- |
+| Party record *i* | `$6A91 + $100*i`: byte `+1` is the character id (1 Cress, 2 Mint, 3 Arche, 4 Chester; non-zero = in the party; the menu and the fight show a slot only then). Routine `$C8:898F` (JSL, id in direct page `$20`, X = record address) fills a record: `session call 8898F x=<record>` runs it between frames and restores the CPU. Mint was added at level 2, Arche at level 12 this way |
+| Cress's techniques | learned by level: routine `$C1:71B5`, the (level, technique) table at `$C1:77EE`, flags `$7091 + technique - 1` (1 = learned). Mint's branch table at `$C1:780B` sets spell flags at `$7096 + slot*$20 + index` |
+| Skill screen | the right panel (names and costs) fills only after a slot is picked (S/L, slash/thrust); with the party at level 43 the list shows. Earlier notes ("tech list blank at level 16", "Mint joins by story script only") were wrong: the list needs the pick, and a record can be filled by cheat |
+| Boss fights | the enemy group word `$03C0` is set at `$CA:8869` on the world-map encounter path (`session break N CA8869`, poke the word, `run`): group `$2F` Golem/Lilith/Demitel, `$CA` Alraune/Volt, `$B0` Dhaos with two Evil Lords, `$145` Basilisk King. A level-43 party won against `$2F`, was wiped out by `$CA` (game over screen) |
+| Inn | Euclid (map `$01E`) 10 gald, heals; Toltus inn (`$00B`) is only an errand |
+| Saving | Save is enabled without a poke only on the world map (`$400..$403`, flag `$137E` bit 4); slot 1 written there, a new process with Continue returns to the world map |
+| Map warp | trigger object `$7E2190`: map word `$21A1`, destination x/y `$21A4`/`$21A5` |
+
+Not reached by play: fights against groups `$B0` and `$145` to their end, dungeon save points, the story after the Toltus opening (every later state was reached by warp and poke).
+
+Not reached in this test pass (the casters section above covers the rest): real dungeon save points (the flag is poked in the field), the end of the game, any story event after the Toltus opening that was not warped to.
