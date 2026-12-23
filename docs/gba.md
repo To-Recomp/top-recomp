@@ -96,6 +96,25 @@ The game copies routines from the ROM into IWRAM (`0x0300001C..0x030001A8` and `
 
 Checked by playing: all five boot-menu languages (text, accents, intro quote, localized enemy names), soft reset (A+B+Start+Select returns to the health screen), a power cycle (`reset` keeps the EEPROM) followed by Continue > Data 1 > Yes loading the world map, the South Forest field, forest battles. Direct Sound: DMA1 feeds FIFO A from timer 0, SOUNDCNT_H `0x030E`, SOUNDBIAS `0x4200` (the game is mono: left equals right in the recordings; 651 s of the journey: RMS -25.5 dBFS, peak -5.2 dBFS, no clipping). Not reached: later story, other bosses.
 
+## Cheats and warps (`tools/gba_cheat.py`)
+
+A save slot is a byte image of work RAM: the EEPROM keeps every 8-byte block reversed, the slot starts with `TALESOFPHANTASIA`, a u16 checksum at 0x12 (byte sum of 0x20..0xFF8) and holds IWRAM `0x16B8..0x19E0` at slot 0x28, `0x19E8..0x19FC` at 0x350 and `0xA60..0x1680` at 0x378 (checked byte for byte). `gba_cheat.py` edits those windows in a save file (`edit`, checksum recomputed) or in a running session (`cheat ...` directive of `gba_session.py`, `live`), and `boot()` takes an edited save through Continue. Found by playing and diffing RAM (not from code); verified in the game:
+
+| what | where |
+| --- | --- |
+| mode | `0x03000A28` u32: 0x0C field, 0x0D world map, 0x0E battle |
+| characters | 8 records of 0xA4 bytes from `0x03000A60` (Cress, Mint, Arche, Klarth, Chester, Suzu, two placeholders): level u16 +2, exp u32 +4, exp to next u32 +8, name +0xC, max HP +0x14, HP +0x18, max TP +0x1A, TP +0x1E, status +0x4A (0x08 = KO) |
+| gald | u32 `0x03000F94` and `0x030016CC` |
+| items | one nibble per item id from `0x03000F9C` (even id low nibble), seen bits from `0x030014AC`; 119 = Apple Gel |
+| world position | u32 x, y at `0x030019E8`; read at load only: edit a save and Continue (a live poke moves nothing on screen) |
+| random encounters | `0x03001524` u16 counts down with steps |
+
+Verified by play: a save edited to level 12, 500 HP, 5000 gald, "next 1" loads with those values; the world position (736, 2400) walks into the Village of Toltus, (720, 2448) into the South Forest; `exp WHO 1` + a won battle gives the game's own level-up (`grow()`). Not decoded: technique flags (character +0x4F..0x52 change at level-ups), story flags, item names, the field position, how maps are chosen (the exit tables are scripts: 8-byte entries at `0x02004F5C`, count at `0x02004F60`). Not tried: Data 2 layout (slot 2 assumed at 0x1000).
+
+**Engine bug found by playing: Sleep.** Field menu > Sleep > Yes shows "press SELECT and the L and R Buttons" and calls BIOS Stop with KEYCNT = 0x8304 (AND, interrupt-enable bit clear). Stop was treated as Halt, which waits for an enabled interrupt, so the game never woke. Stop now wakes on the KEYCNT key condition only (nds-core).
+
+Scenario `tools/gba-sc-toltus.txt` (100 000 frames, edited save as its header says): lifted and `--interp` agree: fb `b9b26232a7847fb6`, audio `61d322ed38c46dfb`, final save identical, 91.7 % of CPU cycles lifted.
+
 ## Saving
 
 The field menu (Select) lists Skill, Equip, Items, Strat, Form, Title (the earned titles), Cooking, Status, Custom and, last, **Sleep** (a stop-mode "suspend") in towns and dungeons or **Save** on the world map (IWRAM `0x03000A28` holds the map kind: `0x0C` in a village, `0x0D` on the world map; poking `1` in a village also shows Save). Save > Data 1 / Data 2 > Yes writes the 64 Kbit serial EEPROM: 8 KiB, 509 of its 1 024 8-byte blocks are written (the slot area `0..0x1000` and a signature in the last block). Continue on the title screen lists the slots with their play time, asks "Are you sure you want to load this data?" and puts Cress back where he saved; a slot with a changed byte is refused ("The saved file could not be loaded and may be corrupt").

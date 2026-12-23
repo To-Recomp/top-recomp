@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Cheats for Tales of Phantasia on the GBA (AN8P): read and write the party, items, gald and the world-map position, in a running
+session (`top-gba --repl`, see gba_session.py) or in a save file (the 8 KiB EEPROM image), so that any state can be reached for play tests.
+
+    gba_cheat.py show SAVE [--slot N]                          the party, gald and position stored in a save slot
+    gba_cheat.py edit SAVE OUT [--slot N] CHEAT...             write a changed copy of SAVE (the checksum is recomputed)
+    gba_cheat.py live PLAYER ROM CHEAT... [--save F] [--run N] start a session, apply the cheats, run N frames, print the party
+    gba_cheat.py places                                        the named world-map positions
+
+A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same words a session file takes after `cheat`:
+
+    gald N                       money
+    item ID [N]                  N (default 1, at most 15) of item ID (0..401; 119 = Apple Gel), also marked as seen
+    level WHO N                  the level field only (menus, level checks); HP/TP/stats are separate, `grow` does real level-ups
+    hp WHO N                     maximum and current HP;  tp WHO N   the same for TP
+    exp WHO N                    experience still needed for the next level (1 = the next won battle levels WHO up)
+    heal [WHO]                   full HP/TP and no status (KO included) for WHO or the whole party
+    world X Y | world PLACE     the world-map position (pixels) or a named one (`places`); only a save edit moves the player for real
+
+WHO is a name (`cress`, `mint`, `arche`, `claus` = Klarth, `chester`, `suzu`) or a party slot 0..7. Everything here was found by playing and
+diffing RAM, not by reading the game's code: `docs/gba.md` lists what is verified.
+
+The world-map position is read when the game loads a save, so the way to a place is: edit a save (`edit`), then `boot()` it (title screen,
+Continue, Data N) and walk in. Poking the position into a running game only moves the coordinates, not the picture.
+
+As a library: `Cheats(SessionMemory(session))` or `Cheats(SlotMemory(slot))`; `grow(session, levels)` plays real level-ups.
+"""
+from __future__ import annotations
+
+import argparse
+import struct
+import sys
+from pathlib import Path
+
+IWRAM = 0x03000000
+# IWRAM windows that the save slot holds verbatim, (first, end, slot offset): found by matching the EEPROM against IWRAM right after a save
+# and checked byte for byte. The slot starts with a 0x28-byte header; what lies between the windows (the field position at 0x19E0, ...) is
+# either not saved or kept in a form not understood.
+SEGMENTS = ((0x16B8, 0x19E0, 0x028), (0x19E8, 0x19FC, 0x350), (0x0A60, 0x1680, 0x378))
+SLOT_SIZE = 0x1000
+SLOT_DATA = (0x20, 0xFF8)  # the checksum (u16 at 0x12) is the byte sum of this range
+SIGNATURE = b"TALESOFPHANTASIA"
+
+MODE = IWRAM + 0xA28  # u32: 0x0C village/dungeon field, 0x0D world map, 0x0E battle
+CHAR_BASE = IWRAM + 0xA60
+CHAR_SIZE = 0xA4
+NAMES = ("cress", "mint", "arche", "claus", "chester", "suzu", "rhea", "brambert")  # claus = Klarth; the last two are placeholders
+ITEM_COUNTS = IWRAM + 0xF9C  # one nibble per item id: even ids low, odd ids high
+ITEM_SEEN = IWRAM + 0x14AC  # one bit per item id
+ITEM_IDS = 402
+GALD = (IWRAM + 0xF94, IWRAM + 0x16CC)  # u32, kept twice
+WORLD = (IWRAM + 0x19E8, IWRAM + 0x19EC)  # u32 x, y in pixels
+KO = 0x08  # bit of the status byte at character +0x4A
+
+
+class SlotMemory:
+    """One save slot (0x1000 bytes as the EEPROM holds them) read and written like the IWRAM addresses it images."""
+
+    def __init__(self, raw: bytes):
+        if len(raw) != SLOT_SIZE:
+            raise ValueError(f"a slot is {SLOT_SIZE} bytes, got {len(raw)}")
+        self.data = bytearray(b"".join(raw[i : i + 8][::-1] for i in range(0, SLOT_SIZE, 8)))  # the EEPROM keeps each 8-byte block reversed
+        if bytes(self.data[:16]) != SIGNATURE:
+            raise ValueError("not a Tales of Phantasia save slot (signature missing)")
+
+    def raw(self) -> bytes:
+        self.data[0x12:0x14] = struct.pack("<H", self.checksum())
+        return b"".join(bytes(self.data[i : i + 8][::-1]) for i in range(0, SLOT_SIZE, 8))
+
+    def checksum(self) -> int:
+        return sum(self.data[SLOT_DATA[0] : SLOT_DATA[1]]) & 0xFFFF
+
+    def valid(self) -> bool:
+        return struct.unpack_from("<H", self.data, 0x12)[0] == self.checksum()
+
+    def _offsets(self, addr: int, n: int):
+        lo = addr - IWRAM
+        for a, b, slot in SEGMENTS:
+            if a <= lo and lo + n <= b:
+                yield slot + lo - a
+
+    def read(self, addr: int, n: int) -> bytes:
+        for off in self._offsets(addr, n):
+            return bytes(self.data[off : off + n])
+        raise ValueError(f"{addr:08x}+{n} is not in the saved work RAM")
+
+    def write(self, addr: int, data: bytes) -> None:
+        offs = list(self._offsets(addr, len(data)))
+        if not offs:
+            raise ValueError(f"{addr:08x}+{len(data)} is not in the saved work RAM")
+        for off in offs:
+            self.data[off : off + len(data)] = data
+
+
+class SessionMemory:
+    """The IWRAM of a running `gba_session.Session`."""
+
+    def __init__(self, session):
+        self.s = session
+
+    def read(self, addr: int, n: int) -> bytes:
+        return self.s.peek(addr, n)
+
+    def write(self, addr: int, data: bytes) -> None:
+        for i, b in enumerate(data):
+            self.s.poke(addr + i, b)
+
+
+def load_slot(path, slot: int = 1) -> tuple[bytearray, SlotMemory]:
+    """(the whole save file, the memory of slot `slot` (1 or 2))."""
+    image = bytearray(Path(path).read_bytes())
+    if len(image) < slot * SLOT_SIZE:
+        raise ValueError(f"{path} is {len(image)} bytes: no slot {slot}")
+    return image, SlotMemory(bytes(image[(slot - 1) * SLOT_SIZE : slot * SLOT_SIZE]))
+
+
+def store_slot(image: bytearray, mem: SlotMemory, slot: int = 1) -> bytes:
+    image[(slot - 1) * SLOT_SIZE : slot * SLOT_SIZE] = mem.raw()
+    return bytes(image)
+
+
+def who(name) -> int:
+    if isinstance(name, int):
+        return name
+    n = str(name).lower()
+    if n.isdigit() and int(n) < len(NAMES):
+        return int(n)
+    if n == "klarth":
+        n = "claus"
+    if n not in NAMES:
+        raise ValueError(f"unknown character {name!r} (known: {', '.join(NAMES)} or 0..7)")
+    return NAMES.index(n)
+
+
+class Char:
+    """One 0xA4-byte character record. Fields: id u16 +0, level u16 +2, exp u32 +4, exp to next u32 +8, name +0xC (8 bytes),
+    max HP u16 +0x14 (and the base value +0x16), HP u16 +0x18, max TP +0x1A (+0x1C), TP +0x1E, status byte +0x4A (0x08 = KO)."""
+
+    def __init__(self, mem, index: int):
+        self.mem, self.index = mem, index
+        self.base = CHAR_BASE + CHAR_SIZE * index
+
+    def u(self, off: int, size: int) -> int:
+        return int.from_bytes(self.mem.read(self.base + off, size), "little")
+
+    def put(self, off: int, size: int, value: int) -> None:
+        self.mem.write(self.base + off, int(value).to_bytes(size, "little"))
+
+    @property
+    def name(self) -> str:
+        return self.mem.read(self.base + 0xC, 8).split(b"\0")[0].decode("latin-1")
+
+    level = property(lambda s: s.u(2, 2), lambda s, v: s.put(2, 2, v))
+    exp = property(lambda s: s.u(4, 4), lambda s, v: s.put(4, 4, v))
+    exp_next = property(lambda s: s.u(8, 4), lambda s, v: s.put(8, 4, v))
+    hp = property(lambda s: s.u(0x18, 2), lambda s, v: s.put(0x18, 2, v))
+    tp = property(lambda s: s.u(0x1E, 2), lambda s, v: s.put(0x1E, 2, v))
+    status = property(lambda s: s.u(0x4A, 1), lambda s, v: s.put(0x4A, 1, v))
+
+    @property
+    def max_hp(self) -> int:
+        return self.u(0x14, 2)
+
+    @max_hp.setter
+    def max_hp(self, v: int) -> None:
+        self.put(0x14, 2, v)
+        self.put(0x16, 2, v)
+
+    @property
+    def max_tp(self) -> int:
+        return self.u(0x1A, 2)
+
+    @max_tp.setter
+    def max_tp(self, v: int) -> None:
+        self.put(0x1A, 2, v)
+        self.put(0x1C, 2, v)
+
+    def heal(self) -> None:
+        self.status = 0
+        self.hp = self.max_hp
+        self.tp = self.max_tp
+
+    def __str__(self) -> str:
+        ko = " KO" if self.status & KO else ""
+        return f"{self.index} {self.name:<8} lv {self.level:<3} exp {self.exp} (+{self.exp_next}) hp {self.hp}/{self.max_hp} tp {self.tp}/{self.max_tp}{ko}"
+
+
+class Cheats:
+    """The persistent state in `mem` (a SlotMemory or a SessionMemory)."""
+
+    def __init__(self, mem):
+        self.mem = mem
+
+    def char(self, who_) -> Char:
+        return Char(self.mem, who(who_))
+
+    def party(self):
+        """The characters that have a name (the roster; who is in the battle party is the game's business)."""
+        return [c for c in (Char(self.mem, i) for i in range(len(NAMES))) if c.name]
+
+    @property
+    def gald(self) -> int:
+        return int.from_bytes(self.mem.read(GALD[0], 4), "little")
+
+    @gald.setter
+    def gald(self, v: int) -> None:
+        for a in GALD:
+            self.mem.write(a, int(v).to_bytes(4, "little"))
+
+    def item(self, item_id: int) -> int:
+        self._check_item(item_id)
+        b = self.mem.read(ITEM_COUNTS + item_id // 2, 1)[0]
+        return b >> 4 if item_id & 1 else b & 15
+
+    def give_item(self, item_id: int, n: int = 1) -> None:
+        self._check_item(item_id)
+        if not 0 <= n <= 15:
+            raise ValueError("a stack holds 0..15 (one nibble)")
+        a = ITEM_COUNTS + item_id // 2
+        b = self.mem.read(a, 1)[0]
+        b = (b & 0x0F) | n << 4 if item_id & 1 else (b & 0xF0) | n
+        self.mem.write(a, bytes([b]))
+        if n:
+            a = ITEM_SEEN + item_id // 8
+            self.mem.write(a, bytes([self.mem.read(a, 1)[0] | 1 << (item_id & 7)]))
+
+    @staticmethod
+    def _check_item(item_id: int) -> None:
+        if not 0 <= item_id < ITEM_IDS:
+            raise ValueError(f"item ids are 0..{ITEM_IDS - 1}")
+
+    @property
+    def world(self) -> tuple[int, int]:
+        return tuple(int.from_bytes(self.mem.read(a, 4), "little") for a in WORLD)
+
+    @world.setter
+    def world(self, xy) -> None:
+        for a, v in zip(WORLD, xy):
+            self.mem.write(a, int(v).to_bytes(4, "little"))
+
+    def heal(self, who_=None) -> None:
+        for c in self.party() if who_ is None else [self.char(who_)]:
+            c.heal()
+
+    def report(self) -> str:
+        x, y = self.world
+        return "\n".join([*map(str, self.party()), f"gald {self.gald}", f"world position {x},{y}"])
+
+
+def apply(c: Cheats, words: list[str]) -> str:
+    """Run one cheat given as words (`["gald", "5000"]`); the text to print."""
+    d, a = words[0].lower(), words[1:]
+    if d == "gald" and len(a) == 1:
+        c.gald = int(a[0], 0)
+    elif d == "item" and 1 <= len(a) <= 2:
+        c.give_item(int(a[0], 0), int(a[1], 0) if len(a) == 2 else 1)
+    elif d in ("level", "hp", "tp", "exp") and len(a) == 2:
+        ch, v = c.char(a[0]), int(a[1], 0)
+        if d == "level":
+            ch.level = v
+        elif d == "exp":
+            ch.exp_next = v
+        elif d == "hp":
+            ch.max_hp = v
+            ch.hp = v
+        else:
+            ch.max_tp = v
+            ch.tp = v
+    elif d == "heal" and len(a) <= 1:
+        c.heal(a[0] if a else None)
+    elif d == "world" and len(a) == 1 and a[0].lower() in PLACES:
+        c.world = PLACES[a[0].lower()][0]
+    elif d == "world" and len(a) == 2:
+        c.world = (int(a[0], 0), int(a[1], 0))
+    else:
+        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | heal [WHO] | world X Y|PLACE)")
+    return ""
+
+
+MODE_FIELD, MODE_WORLD, MODE_BATTLE = 0x0C, 0x0D, 0x0E
+
+# World-map positions checked by warping there (edit + Continue) and walking in; what entering does is noted.
+PLACES = {
+    "toltus": ((736, 2400), "walk up: the Village of Toltus, south gate"),
+}
+
+
+def boot(player, rom, save, slot: int = 1, lock=None, interp: bool = False, out=None):
+    """A `gba_session.Session` on `save` (a file the player may write to), taken through the language menu, intro and title screen to
+    Continue > Data `slot` > Yes: the world map at the saved position, as `gba_scripts.continue_events` does (about 10 500 frames)."""
+    import tempfile
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import gba_scripts
+    from gba_session import Session
+
+    events = [(f, "A") for f in range(300, 9000, 50)] + [(9000, "START"), (9100, "A")]
+    if slot == 2:
+        events.append((9150, "DOWN"))
+    events += [(9200, "A"), (9300, "UP"), (9320, "A")]
+    s = Session(player, rom, out=out, save=save, interp=interp, lock=lock)
+    with tempfile.TemporaryDirectory() as d:
+        script = Path(d) / "continue.txt"
+        script.write_text(gba_scripts.taps(events))
+        s.play(script, 10500)
+    return s
+
+
+def grow(session, levels: int = 1, who_=("cress", "chester"), steer=("left", "right", "up", "down"), step=24, max_steps=400, max_taps=300) -> int:
+    """Real level-ups through play: before each round everybody in `who_` is healed and needs 1 exp for the next level, then the party walks
+    (`steer` in turn, `step` frames each) until a random battle starts, attack presses end it, and the game itself awards the level and its
+    stats. Needs a field with random encounters. Returns the rounds played; raises when no battle comes within `max_steps`."""
+    c = Cheats(SessionMemory(session))
+    for r in range(levels):
+        c.heal()
+        for w in who_:
+            c.char(w).exp_next = 1
+        for i in range(max_steps):
+            session.run(step, steer[i % len(steer)])
+            if int.from_bytes(session.peek(MODE, 4), "little") == MODE_BATTLE:
+                break
+        else:
+            raise RuntimeError(f"no random battle after {max_steps * step} frames: is this a field with encounters?")
+        for _ in range(max_taps):
+            session.tap("a")
+            if int.from_bytes(session.peek(MODE, 4), "little") != MODE_BATTLE:
+                session.run(120, "none")  # the result screens finish by themselves
+                if int.from_bytes(session.peek(MODE, 4), "little") != MODE_BATTLE:
+                    break
+        else:
+            raise RuntimeError("the battle did not end")
+    return levels
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("show")
+    p.add_argument("save")
+    p.add_argument("--slot", type=int, default=1)
+    p = sub.add_parser("edit")
+    p.add_argument("save")
+    p.add_argument("out")
+    p.add_argument("--slot", type=int, default=1)
+    p.add_argument("cheat", nargs="+")
+    sub.add_parser("places")
+    p = sub.add_parser("live")
+    p.add_argument("player")
+    p.add_argument("rom")
+    p.add_argument("--save")
+    p.add_argument("--run", type=int, default=0)
+    p.add_argument("cheat", nargs="*")
+    a = ap.parse_args(argv)
+    if a.cmd == "places":
+        for name, ((x, y), note) in PLACES.items():
+            print(f"{name:<10} {x},{y}  {note}")
+    elif a.cmd in ("show", "edit"):
+        image, mem = load_slot(a.save, a.slot)
+        if not mem.valid():
+            print(f"warning: slot {a.slot} checksum is not valid (the game would refuse it)", file=sys.stderr)
+        c = Cheats(mem)
+        if a.cmd == "show":
+            print(c.report())
+            return
+        for text in a.cheat:
+            apply(c, text.split())
+        Path(a.out).write_bytes(store_slot(image, mem, a.slot))
+        print(c.report())
+    else:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from gba_session import Session
+
+        s = Session(a.player, a.rom, save=a.save)
+        try:
+            c = Cheats(SessionMemory(s))
+            for text in a.cheat:
+                apply(c, text.split())
+            if a.run:
+                print(s.run(a.run))
+            print(c.report())
+        finally:
+            s.close()
+
+
+if __name__ == "__main__":
+    main()
