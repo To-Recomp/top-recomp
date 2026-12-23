@@ -121,6 +121,18 @@ Verified by play: a save edited to level 12, 500 HP, 5000 gald, "next 1" loads w
 
 Scenario `tools/gba-sc-toltus.txt` (100 000 frames, edited save as its header says): lifted and `--interp` agree: fb `b9b26232a7847fb6`, audio `61d322ed38c46dfb`, final save identical, 91.7 % of CPU cycles lifted.
 
+## Towns, shops, cooking and maps (played, then decoded)
+
+Played with cheats noted (`world X Y` is a save edit, then Continue):
+
+- **Toltus weapon shop ("Diesel")**: Buy, Sell, Equip and Exit work (a Long Sword bought, 3000 -> 2860 gald; sold back, 2930: the sell price is half). The Toltus inn answers "You can't go in there." (gated by the story); the grocer gives an apple and afterwards only chats; Toltus has no item shop.
+- **Euclid** works: save edit `world 544 1632`, then Up enters. The inn door is at cell (-18,-17) from the start position (80/96, 688 up): 10 gald a night, Yes -> "Good night!", fade, bedroom, gald 100 -> 90 (HP restore not confirmed: HP was already full). The doors "Marrion" (counter), "Tenbu" (shelf shop) and "Sacred Knight" (building) were not visited.
+- **Cooking** (field menu): 1 of 25 recipes known; Hamburger consumed Bread and Pork, "Restored 10 +0% of HP". Item ids: Chicken 105, Beef 106, Egg 112, Bread 114, Rice 115, Cheese 109, Apple Gel 119 (the foods 80-119 were given by cheat).
+
+Map data (read from the ROM, not from code): the map table at `0x082ADE04` has five language variants per map. Groups: 0 Toltus, 10 Euclid, 11 Euclid Inn, 12 Tristan, 16 Venezia, 19 Hamel Temple, 23 Alvanista Castle, 28 Midgard, 36 Volt's Cave, 41 Ymir, 44 Cave of Ice, 45 Dwarven Temple. A map is a header (size, title offset, count), 8-byte events, then its script. Town door triggers sit in the field script as `(x1,y1,x2,y2)` tile rectangles followed by `40 46` (Toltus: six doors, matching the walked cells). The world-map script is at `0x08C79218` (header `0x08C78EDC`, a per-frame script); its entry triggers are `x y id` + `40 49` (a tile) or `x1 y1 x2 y2 id` + `40 4a` (a rectangle), about 100 of them. Tile entrances seen: Toltus (45,147)-(48,149), Venezia City (34,33)-(37,36) (stand at (35,37), walk up), Euclid (33,98)-(36,101) (stand at (34,102), walk up); (46,79) is a spot beside a walled town, not an entrance; (82,148) is the forest road. The warp arguments of these scripts are not fully decoded.
+
+`watch ADDR [LEN]` exists only in `nds-core` main builds; older player binaries lack it.
+
 ## Saving
 
 The field menu (Select) lists Skill, Equip, Items, Strat, Form, Title (the earned titles), Cooking, Status, Custom and, last, **Sleep** (a stop-mode "suspend") in towns and dungeons or **Save** on the world map (IWRAM `0x03000A28` holds the map kind: `0x0C` in a village, `0x0D` on the world map; poking `1` in a village also shows Save). Save > Data 1 / Data 2 > Yes writes the 64 Kbit serial EEPROM: 8 KiB, 509 of its 1 024 8-byte blocks are written (the slot area `0..0x1000` and a signature in the last block). Continue on the title screen lists the slots with their play time, asks "Are you sure you want to load this data?" and puts Cress back where he saved; a slot with a changed byte is refused ("The saved file could not be loaded and may be corrupt").
