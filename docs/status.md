@@ -54,3 +54,16 @@ Archive layout of v0.1.1 with this change (`scripts/package.sh windows`; `bin/` 
 
 The machine was cleaned afterwards (the test folder and `%LOCALAPPDATA%\top-recomp` removed).
 The Visual Studio build with `/MT` was not tried on this machine (it has no Visual Studio); on the CI runner (`windows-toolchain`) a probe program built with MSVC and that setting imports only `KERNEL32.dll`, and the portable-toolchain probe runs with a bare PATH. Not tested: Windows 7 and 8 (the universal C runtime is part of Windows 10 and later), ARM64 Windows, the launcher driving a first prepare (it cannot pass the consent flag: run `top prepare <image> --bootstrap-toolchain` once by hand, then the launcher uses the cached toolchain).
+
+## PSP: generated code against the interpreter, and speed on the Windows machine
+
+Both engines now charge the machine clock the same way (ps2recomp ADR 0007); `tools/psp_equal.py` compares them. Details and the route of each session: `docs/psp.md`.
+
+| Check | Result |
+| --- | --- |
+| FVE, 151 530 frames of scripted input (new game, Toltus, world map, field battles), generated code against `--interpret` | 0 picture hashes differ, `.wav` byte-identical (445 MB). Before the change 146 368 frames differed |
+| NDX v1.2, 184 627 frames (new game, both name entries, Toltus, world map, forest, a forest battle; played, no cheat) | 0 picture hashes differ, `.wav` byte-identical (543 MB) |
+| FVE headless, hash of frame 4 000 (title and name entry input), Windows against Linux | equal |
+| Windows window, 21 000 frames of input, optimised player: FVE / NDX v1.2 | 54.4 and 54.9 / 48.3 frames per second; 111 to 120 / 266 underruns (32 to 35 s / 84 s of silence). **Not real time on this 2015 CPU in these scenes.** The unoptimised player (what main built with clang-cl until ps2recomp PR 57) was slower still (28 frames per second in a repeat) |
+
+Not tested: a faster Windows CPU; NDX v0.04 past 76 000 frames of play (no battle reached); the soak over a longer play (world map, battles) on Windows.

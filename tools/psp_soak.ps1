@@ -1,6 +1,7 @@
 # Soak run of a windowed PSP player (top_psp.exe) on Windows: scripted input, optional process stalls, then the player's own sound counters.
 #
 #   powershell -File psp_soak.ps1 -Player top_psp.exe -Disc <image> -WorkDir <scratch> -Frames 3600 [-MashFirst 1700 -MashLast 3500 -MashStep 90 -MashButton circle]
+#              [-PressFile presses.txt (one FRAME:BUTTONS:HOLD per line, e.g. the --press arguments of a recorded session)]
 #              [-Stalls "12:2,24:3"] [-Label text]
 #
 # Needs a desktop that draws windows: start it through win_console.ps1 over SSH. The player runs with --window --frames N (the SDL window and the
@@ -13,6 +14,7 @@ param(
     [Parameter(Mandatory)][string]$WorkDir,
     [Parameter(Mandatory)][int]$Frames,
     [int]$MashFirst = 0, [int]$MashLast = 0, [int]$MashStep = 90, [string]$MashButton = "circle", [int]$MashHold = 4,
+    [string]$PressFile = "",
     [string]$Stalls = "",
     [string]$Label = "soak"
 )
@@ -29,6 +31,7 @@ $ms = Join-Path $WorkDir "memstick"; New-Item -ItemType Directory -Force $ms | O
 $log = Join-Path $WorkDir "$Label.err"
 $args1 = @("--disc", "`"$Disc`"", "--ms-root", "`"$ms`"", "--window", "--frames", "$Frames", "--title", "psp-soak")
 if ($MashLast -gt 0) { for ($f = $MashFirst; $f -le $MashLast; $f += $MashStep) { $args1 += @("--press", "${f}:${MashButton}:${MashHold}") } }
+if ($PressFile) { foreach ($l in (Get-Content $PressFile)) { if ($l.Trim()) { $args1 += @("--press", $l.Trim()) } } }
 $p = Start-Process $Player -ArgumentList $args1 -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
 $null = $p.Handle
 $t0 = Get-Date
