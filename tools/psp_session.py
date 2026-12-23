@@ -113,6 +113,14 @@ class PspSession:
             with open(path, "rb") as f:
                 return f.read()
 
+    def ring(self, count: int = 4096) -> list[tuple[int, list[int]]]:
+        """The last `count` basic blocks the game ran, oldest first, as (address, the 32 registers at its entry). Needs a player built from code generated
+        with `psp-gen --trace-blocks` and started with PSPRT_BLOCK_RING=1 in `env`."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "blocks.txt")
+            self._send(f"ring {path} {int(count)}")
+            return parse_ring(path)
+
     def replay_args(self) -> list[str]:
         """The `--press` and `--poke` arguments that make a plain (non-control) run do what this session did: compare the generated code with
         `--interpret`, or keep the run as a regression script."""
@@ -144,6 +152,36 @@ def find(ram: bytes, pattern: bytes, start: int = 0) -> list[int]:
         out.append(RAM_BASE + i)
         i = ram.find(pattern, i + 1)
     return out
+
+
+def parse_ring(path: str) -> list[tuple[int, list[int]]]:
+    """Reads the file of the `ring` command: one block per line, the address then the 32 registers, hex."""
+    out = []
+    with open(path) as f:
+        for line in f:
+            w = line.split()
+            if w:
+                out.append((int(w[0], 16), [int(x, 16) for x in w[1:]]))
+    return out
+
+
+def only_in(a: list[tuple[int, list[int]]], b: list[tuple[int, list[int]]]) -> list[int]:
+    """Addresses of the blocks that ran in `a` and not in `b`, in the order they first ran in `a`: two scenes of the same code (a menu entry that is
+    grey in one and bright in the other) differ by the blocks behind the branch that tells them apart."""
+    seen = {pc for pc, _ in b}
+    out: list[int] = []
+    for pc, _ in a:
+        if pc not in seen and pc not in out:
+            out.append(pc)
+    return out
+
+
+def entered_from(ring: list[tuple[int, list[int]]], pc: int) -> tuple[int, list[int]] | None:
+    """The block that ran just before the first run of `pc` (its address and its registers at entry): the one with the branch that led there."""
+    for i, (p, _) in enumerate(ring):
+        if p == pc and i > 0:
+            return ring[i - 1]
+    return None
 
 
 def changed(a: bytes, b: bytes, width: int = 4) -> list[tuple[int, int, int]]:
