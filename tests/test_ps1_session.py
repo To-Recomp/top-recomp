@@ -55,3 +55,36 @@ def test_audio_summary_counts_blocks_that_are_not_silence(tmp_path):
     log.write_text("\n".join(lines) + "\n")
     assert ps.audio_summary(log, 3) == [(1, 3, 0, 1), (4, 3, 3, 3)]
     assert ps.audio_summary(log, 4) == [(1, 4, 1, 2), (5, 2, 2, 2)]
+
+
+def test_serve_request_sends_arguments_and_returns_console(tmp_path):
+    import socket
+    import threading
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import ps1_session
+
+    path = str(tmp_path / "s.sock")
+    got = []
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    srv.listen(1)
+
+    def serve():
+        conn, _ = srv.accept()
+        data = b""
+        while not data.endswith(b"\n\n"):
+            data += conn.recv(4096)
+        got.append(data.decode())
+        conn.sendall(b"stopped after 10 frames\n")
+        conn.close()
+
+    t = threading.Thread(target=serve)
+    t.start()
+    log = tmp_path / "console.log"
+    with log.open("wb") as f:
+        ps1_session.serve_request(path, ["--press", "5:cross:6", "--frames", "10"], f)
+    t.join()
+    srv.close()
+    assert got == ["--press\n5:cross:6\n--frames\n10\n\n"]
+    assert log.read_text() == "stopped after 10 frames\n"

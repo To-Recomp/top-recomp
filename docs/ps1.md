@@ -69,6 +69,18 @@ Retail disc, headless, scripted input (`tools/ps1_session.py`), pictures looked 
 - **English patch (Absolute Zero v1), `RELEASE=ps1-jp-en-az`, window.** The keyboard (digital pad) answers the preference screen (Right, X), then the patch notice and the opening movie play; only that far was looked at.
 - **Windows.** `top_ps1.exe` (clang-cl, xwin sysroot, SDL2 static) under wine: 2500 frames of picture, audio, cycle and register hashes and the 1600-frame `.wav` are byte-identical to Linux; in a wine virtual desktop the window shows the opening movie.
 
+## States for scripted sessions (`serve`)
+
+A file save state of generated code would have to hold the native call stack, which it cannot; `top_ps1 --serve SOCKET:FRAME` keeps the process instead. It runs the session up to FRAME, listens on a Unix socket (POSIX hosts), and every client run (`tools/ps1_session.py run --server SOCKET --script ... [--card CARD] [--frames N] [--hash]`) continues from that machine in a forked child, so a state that took a long script to reach (the title, Toltus with control, a dungeon) costs about two seconds instead of a replay from boot. Two runs from one server give identical picture, audio and card hashes. Frame numbers stay absolute and scripted events of FRAME itself and before are not replayed; `--card` swaps the memory card before the continued run (a title server needs a card that holds a save when it starts, otherwise the title greys Continue). `ps1_session.py serve GAME --disc D --script S --socket SOCK --at FRAME` starts one; `run --server SOCK --stop` ends it.
+
+## Verified later (retail JP and English patch, cheats marked)
+
+- **Soak (play + random pad fuzz, started from a cheat card on forest/swamp maps 242 and 246):** 300 000 frames each on the retail disc and the English patch, generated code against `--interpret`: 0 pictures, 0 audio blocks, 0 cycles differ and the cards are byte identical; 80 665 and 63 642 distinct pictures; no hang or crash.
+- **Cheat, cards:** a card with a corrupted save block shows "データが破損されています", an all-zero card "メモリーカードがフォーマットされていません" (Continue); saving to slot 3 of card A writes a second file `BISLPSP01770.TOP.C`, and saving with the Slot 2 tab writes card B and leaves card A unchanged.
+- **Soft reset:** Start+Select+L1+R1 does nothing in Toltus; the six-button combination Start+Select+L1+L2+R1+R2 returns to the title ("PRESS BUTTON"), as the game itself implements it.
+- **Cheat, movies:** the disc holds five STR movies (the offsets and lengths in sectors sit in a table at `0x8004636c` of the executable: 0/19341, 19341/33037, 52378/6737, 59115/8259, 67374/5666). Poking the first pair before the opening movie plays the others; their sound against `ffmpeg -f psxstr` correlates at 0.98 to 0.999 in every window with a constant lag.
+- **Cheat, techniques:** in the English patch the learned-technique list of a character is the byte list at +0x40 of its 0x280-byte record (`0x80086ef8` Cless, `0x80087178` the second member); writing ids 1..24 fills the Abilities screen (Kogahazan, Shukiho, Majin Hienkyaku, ...) and the battle ring menu (Abilities, attack, guard, items) opens and shows the same screen from the HUD. Enemy technique effects (beam, additive-blend explosions) draw correctly.
+
 ## Not verified
 
 - A battle with the player choosing spells from the battle menu in the English patch (battles were fought with the default attack), a dungeon beyond the first forest field, and a save inside a town.

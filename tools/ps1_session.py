@@ -3,9 +3,16 @@
 
     ps1_session.py run  GAME --disc DISC.cue --script SESSION [--card CARD.mcd] [--frames N] [--interpret]
                         [--out DIR] [--sheet EVERY[:COLUMNS]] [--hash] [-- extra top_ps1 arguments]
+    ps1_session.py serve GAME --disc DISC.cue --script SESSION --socket PATH --at FRAME [--card CARD.mcd] [--interpret] [-- extra top_ps1 arguments]
+    ps1_session.py run  --server PATH --script SESSION [--card CARD.mcd] [--frames N] [--out DIR] [--sheet EVERY[:COLUMNS]] [--hash]
     ps1_session.py compare A.log B.log                 two --hash-log files: how many pictures / audio blocks differ
     ps1_session.py audio HASH.log [WINDOW]             per WINDOW frames (default 600): how many audio blocks are not silence, how many differ
     ps1_session.py args SESSION                        the top_ps1 arguments a session expands to (no game needed)
+
+`serve` runs the session up to frame FRAME and keeps that process waiting on a Unix socket (not on Windows); every `run --server` then
+continues from that machine in a forked child (a fork is a snapshot of memory, devices and the native stack of generated code), so a state that
+took a long script to reach is reused by any number of runs. Frame numbers stay absolute, events at or before FRAME are not replayed, `--card`
+swaps the memory card at the start of the continued run. Stop the server with `run --server PATH --stop`. Works in generated and `--interpret` mode.
 
 A session file is text, one directive per line, `#` starts a comment:
 
@@ -135,6 +142,63 @@ def audio_summary(log: Path, window: int = 600) -> list[tuple[int, int, int, int
     return rows
 
 
+def serve_request(path: str, args: list[str], log) -> int:
+    """Sends one run to a `serve`d process and copies its console output to `log`; returns the child's wish for an exit status (0)."""
+    import socket
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(path)
+        s.sendall(("\n".join(args) + "\n\n").encode())
+        while chunk := s.recv(65536):
+            log.write(chunk)
+    return 0
+
+
+def run_served(opts: argparse.Namespace, extra: list[str]) -> int:
+    if opts.stop:
+        return serve_request(opts.server, ["--stop"], _Null())
+    out = Path(opts.out) if opts.out else Path(tempfile.mkdtemp(prefix="ps1-session-"))
+    out.mkdir(parents=True, exist_ok=True)
+    args = [a.replace("{out}", str(out)) for a in expand(Path(opts.script).read_text())] if opts.script else []
+    if opts.hash:
+        args += ["--hash-log", str(out / "hash.log")]
+    if opts.frames:
+        args += ["--frames", str(opts.frames)]
+    if opts.card:
+        args += ["--memcard-a", opts.card]
+    every = columns = 0
+    if opts.sheet:
+        m = re.fullmatch(r"(\d+)(?::(\d+))?", opts.sheet)
+        if not m:
+            raise SystemExit("--sheet EVERY[:COLUMNS]")
+        every, columns = int(m.group(1)), int(m.group(2) or 4)
+        args += ["--shot-every", f"{every}:{out}/every-"]
+    print(f"output in {out}", file=sys.stderr)
+    with (out / "console.log").open("wb") as log:
+        serve_request(opts.server, args + extra, log)
+    if every:
+        shots = sorted(out.glob("every-*.png"), key=lambda p: int(p.stem.split("-")[1]))
+        if shots:
+            sheet(shots, out / "sheet.png", columns)
+            print(f"sheet of {len(shots)} pictures: {out / 'sheet.png'}", file=sys.stderr)
+    return 0
+
+
+class _Null:
+    def write(self, b: bytes) -> None:
+        pass
+
+
+def serve(opts: argparse.Namespace, extra: list[str]) -> int:
+    args = [a.replace("{out}", tempfile.gettempdir()) for a in expand(Path(opts.script).read_text())]
+    cmd = [opts.game, "--disc", opts.disc, "--no-window", "--serve", f"{opts.socket}:{opts.at}"]
+    if opts.card:
+        cmd += ["--memcard-a", opts.card]
+    if opts.interpret:
+        cmd.append("--interpret")
+    return subprocess.call(cmd + args + extra)
+
+
 def run(opts: argparse.Namespace, extra: list[str]) -> int:
     out = Path(opts.out) if opts.out else Path(tempfile.mkdtemp(prefix="ps1-session-"))
     out.mkdir(parents=True, exist_ok=True)
@@ -176,15 +240,25 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("game")
-    r.add_argument("--disc", required=True)
-    r.add_argument("--script", required=True)
+    r.add_argument("game", nargs="?")
+    r.add_argument("--disc")
+    r.add_argument("--script")
+    r.add_argument("--server")
+    r.add_argument("--stop", action="store_true")
     r.add_argument("--card")
     r.add_argument("--frames", type=int)
     r.add_argument("--interpret", action="store_true")
     r.add_argument("--out")
     r.add_argument("--sheet")
     r.add_argument("--hash", action="store_true")
+    sv = sub.add_parser("serve")
+    sv.add_argument("game")
+    sv.add_argument("--disc", required=True)
+    sv.add_argument("--script", required=True)
+    sv.add_argument("--socket", required=True)
+    sv.add_argument("--at", type=int, required=True)
+    sv.add_argument("--card")
+    sv.add_argument("--interpret", action="store_true")
     c = sub.add_parser("compare")
     c.add_argument("a")
     c.add_argument("b")
@@ -194,7 +268,13 @@ def main(argv: list[str]) -> int:
     a = sub.add_parser("args")
     a.add_argument("session")
     opts = ap.parse_args(argv)
+    if opts.cmd == "serve":
+        return serve(opts, extra)
     if opts.cmd == "run":
+        if opts.server:
+            return run_served(opts, extra)
+        if not (opts.game and opts.disc and opts.script):
+            raise SystemExit("run needs GAME --disc --script, or --server")
         return run(opts, extra)
     if opts.cmd == "compare":
         res = compare(Path(opts.a), Path(opts.b))
