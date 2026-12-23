@@ -73,7 +73,7 @@ class Session:
         self.out = Path(out) if out else None
         if self.out:
             self.out.mkdir(parents=True, exist_ok=True)
-        args = [str(player), str(rom), "--repl"] + (["--save", str(save)] if save else []) + (["--interp"] if interp else [])
+        args = [*(map(str, player) if isinstance(player, (list, tuple)) else [str(player)]), str(rom), "--repl"] + (["--save", str(save)] if save else []) + (["--interp"] if interp else [])
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.last = ""
         self.played = 0

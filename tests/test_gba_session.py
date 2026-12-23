@@ -1,6 +1,5 @@
 """tools/gba_session.py against a stand-in player that speaks the `--repl` protocol (no game needed)."""
 import os
-import stat
 import sys
 from pathlib import Path
 
@@ -37,8 +36,7 @@ for line in sys.stdin:
 def session(tmp_path):
     player = tmp_path / "fake_player.py"
     player.write_text(FAKE)
-    player.chmod(player.stat().st_mode | stat.S_IEXEC)
-    s = gs.Session(player, "rom.gba", out=tmp_path / "out")
+    s = gs.Session([sys.executable, player], "rom.gba", out=tmp_path / "out")
     yield s
     s.close()
 
