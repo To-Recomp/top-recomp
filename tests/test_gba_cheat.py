@@ -23,6 +23,7 @@ def make_slot(seed=7):
         ch = gc.Char(mem, i)
         mem.write(ch.base + 0xC, name.capitalize().encode().ljust(8, b"\0"))
         ch.level, ch.exp, ch.exp_next, ch.status = 1, 0, 10, 0
+        ch.techs = []
         ch.max_hp = ch.hp = 100 + i
         ch.max_tp = ch.tp = 10 + i
     return gc.SlotMemory(mem.raw())
@@ -227,6 +228,22 @@ class FakeEncounters(FakeSession):
                 self.built = u(gc.ENCOUNTER_ARGS)
                 self.set(gc.IWRAM + 0x1522, 2, self.built)
                 self.set(gc.MODE, 4, gc.MODE_BATTLE)
+
+
+def test_techs_are_an_id_list_in_the_saved_window_and_show_in_the_report():
+    mem = make_slot()
+    c = gc.Cheats(mem)
+    assert c.char("cress").techs == []
+    gc.apply(c, "tech cress 1 2 0x27".split())
+    assert c.char("cress").techs == [1, 2, 0x27]
+    assert mem.data[0x378 + 0x50 + 0xA4 * 0 : 0x378 + 0x50 + 3] == bytes([1, 2, 0x27])  # +0x50 of the first record, in the saved window
+    assert "techs Demon Fang,Swallow Dance,Thunder Blitz" in c.report()
+    gc.apply(c, "tech cress 5 0".split())
+    assert c.char("cress").techs == [5]
+    gc.apply(c, "tech cress 0".split())
+    assert c.char("cress").techs == [] and c.char("mint").techs == []
+    with pytest.raises(ValueError, match="at most 16"):
+        gc.apply(c, ["tech", "cress", *map(str, range(1, 18))])
 
 
 def test_start_battle_forces_the_countdown_and_replaces_the_group_before_the_battle_is_built():
