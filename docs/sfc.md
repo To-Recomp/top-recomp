@@ -116,3 +116,35 @@ Save is greyed out away from save points; WRAM `$7E:137E` non-zero enables it (f
 `snes-ppu` renders BG rows per 8-pixel run, skips empty layers and disabled windows, composites whole layers and builds the subscreen only where color math applies; a fuzz test compares it with the old per-pixel renderer (kept as a test oracle) on 3000 random scenes, and all hashes above are unchanged. CPU time of the same headless runs, before / after (loaded machine, noisy): newgame 8000 frames 13.0 s / 7.7 s, sound 6500 frames 14.6 s / 5.7 s, title 3000 frames 5.9 s / 3.0 s, random-12345 8000 frames 17.9 s / 8.5 s. About 20 % of what remains in headless runs is the frame hash itself. With the 6 907 seeds (22 550 blocks, 92 052 instructions) hashes still equal `--interp` on newgame, sound, title, random-12345/-987654321 (20000), field (24000), save, continue and the out-of-sample random-424242 (`1d3df1aa174e9c04`/`c09a5422c53731c5`, 98.91 % lifted); `--verify` finds 0 mismatches on all of them (7 to 17 million full compares each). Lifted share: 98.7 to 99.6 %.
 
 Windows: `snes-run.exe` and `top-sfc.exe` (`cargo xwin build`) under wine give the Linux hashes (`0dd2c6b8b0bda887`/`35598703d8b95288`, 1100 frames of newgame).
+
+## Play test (Linux, `snes-core` session tool; levels, warps and the save flag are cheats, not play)
+
+Facts found by diffing WRAM around menus, battles and saves (JP dump; addresses are `$7E:` offsets):
+
+| What | Where |
+| --- | --- |
+| Party member *i* (0 Cress, 1 Chester, 2.. later members; the slots of members who have not joined hold a placeholder name) | record base `b = $6A00 + $100*i`: max HP words at `b+$CC` and `b+$CE`, HP at `b+$D0`, three TP words after it, level byte `b+$D8`, EXP (24 bit) at `b+$11A`, name (game text encoding, `$FF` ends it) at `b+$11D`. The 8 KiB save slot is a byte image of these records (names, HP/TP, stats). During a battle `$6A00..$6DFF` is also scratch for the fight: read the records on the field or in the menu |
+| Gald | `$14B3` (24 bit) |
+| Steps to the next world-map encounter | `$143C` (decremented every 4 frames walking; the encounter table is at ROM `$CB20B5`; encounter cells on map `$400`: x 16..79, y 80..175). Poking 1 makes the next step start a fight |
+| "May save here" | `$137E` |
+| Map change | trigger object at `$2190`: map number word `$21A1`, destination tile x/y `$21A4`/`$21A5`; stand on a door and hold Up (loads about 150 frames later). Maps `$000..$3FF` are towns, houses, shops, dungeons and cutscene rooms (`$00E` the Mint-joins message, `$048` the prologue battle against Dhaos, `$00A`/`$00C`/`$02F` shops, `$03x-$04x` caves); `$400..$403` are the world map (Mode 7) |
+
+Cheat levers that run the game's own code: poking a member's EXP (for example `$6B1A..` = `00 20 00`) before a victory gives all level-ups in one fight (Cress and Chester reached LO 16, HP 1133 and 1078, TP 167); poking the step counter starts fights; poking the map word warps.
+
+What was exercised, lifted and interpreted (`top-sfc` and `--interp`), all with equal frame-buffer and audio hashes:
+
+| Scenario (from a save state; 100 000 frames of seeded random buttons, Start excluded except in `field`) | hashes (`fb`/`audio`) | lifted share |
+| --- | --- | --- |
+| field: Toltus with control of Cress (menus, shops reachable) | `e24b37eafe108703`/`e3489a77b232d7e8` | 99.07 % |
+| world: world map, a fight forced every 400 frames by poking `$143C` (30 000 frames in, the run was at the name entry of a new game after a wipe-out) | `13b391dc3b14cc4a`/`379321d66d378459` | 98.73 % |
+| battle: Cress and Chester at LO 16 against a bird (ring menu, attack, items, victory) | `cd6bd0dca00d3a02`/`4b7419498f74dbc8` | 98.00 % |
+| dungeon: cave map `$03D` | `8e9f5f1bc50bd306`/`28dfbd11c78314f8` | 99.03 % |
+| dhaos: the prologue battle (Mint, Arche, Klarth cast spells; God Breath window effect) | `889cff11857e85fc`/`b2247a506396e4a8` | 98.98 % |
+
+A save state written after 3000 frames by a lifted run and by an `--interp` run is byte for byte the same file (519 632 bytes battle, 519 628 field), and loading either in either mode gives the same hashes for the next 3000 frames. `tools/sfc_savetest.py` passes with the real ROM (save with the flag poked, Continue shows Toltus, a corrupted slot is refused, the `.srm` stays untouched). A shop (`道具屋` map `$02F`, walking to the counter by key presses) opens its buy list; buying a gummy changes gald 100 to 40 and the item count 2 to 3. A soft reset (`snes-core` session `reset`) shows the Namco logo, the quote and the title again.
+
+Display setups seen at frame ends in these scenarios (about 60 distinct): BG mode 0 (title, menus), mode 1 with and without the BG3 priority bit (field, battle, Sound Mode), mode 7 (world map, with colour math and window-masked sub screens), colour math from 0x13 to 0x84 (add, subtract, half, fixed colour), windows with logic 55/55 (the spell flash). SETINI (hi-res, interlace, overscan, pseudo hi-res) stayed 0 and the mosaic register stayed 0 in everything played, so those paths were not exercised.
+
+Sound Mode: Down Down Start from the title; the top row holds the transport icons (play is the left one, A starts), R and L pick the next and previous of the 64 songs. Each song was recorded for 240 s from its start: no sample reaches the clip limit (largest peak 15 668 of 32 767), song 1 ends after 145 s, song 22 after 74 s, songs 43, 44 and 61 are 7 s jingles, all other songs loop. A finished song is exact silence (1 and 22) or a constant residue of at most 16 LSB (43, 44, 46, 61). Against an external reference renderer run locally from `.spc` snapshots taken mid-song (not part of this repository), the loudness envelopes of the 12 songs checked line up at lag 0 (20 ms resolution, correlation 0.75 to 0.98: no tempo drift over 38 s) with a constant level ratio of 1.32 to 1.38 that comes from the reference's output gain. About half of the snapshots restart silent in both renderers (notes held at the snapshot are only re-keyed by the song's next key-on), so those songs were not compared.
+
+Not reached: casters and spells in the field party (Mint joins by story script only; warping into her map shows the message without adding her), learned techs (Cress's tech list stays empty at LO 16, whether the game requires a story flag or an engine bug hides the names was not decided), real save points (the flag is poked), the inn, bosses other than the prologue battle.
