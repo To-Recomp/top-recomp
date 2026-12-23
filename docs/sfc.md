@@ -163,6 +163,18 @@ Sound Mode: Down Down Start from the title; the top row holds the transport icon
 | Saving | Save is enabled without a poke only on the world map (`$400..$403`, flag `$137E` bit 4); slot 1 written there, a new process with Continue returns to the world map |
 | Map warp | trigger object `$7E2190`: map word `$21A1`, destination x/y `$21A4`/`$21A5` |
 
+Soaks from the new states (100 000 frames of seeded random buttons without Start, `--load-state`, lifted against `--interp`; frame and audio hashes equal in all three):
+
+| State | hashes (`fb`/`audio`) | lifted share |
+| --- | --- | --- |
+| casters: fight on the world map, Cress, Chester, Mint, Arche | `9a336430297fc803`/`ad2687b0328dd307` | 98.49 % |
+| boss: Golem/Lilith/Demitel with a level-43 party | `71e8a20ee8311b18`/`a54a877f8ca8084a` | 96.64 % |
+| inn: Euclid inn | `156d0c8c009104c9`/`736c445cc66585af` | 98.97 % |
+
+`--verify 1000` over 20 000 frames of each state: 0 mismatches (about 120 million blocks on the shadow interpreter each). A save state written after 3000 frames by a lifted run and by an `--interp` run is the same file (519 632 bytes casters, 519 656 boss, 519 628 inn); loading either in either mode gives equal hashes for the next 3000 frames. The same state replayed on Windows (`top-sfc.exe`, lifted and `--interp`) gives the Linux hashes (casters `faa2cb63b6aff6e2`/`4b0fe717b8144b21`, boss `46fdcb6c9790197a`/`f95666fe5fab1fa1`). `tools/window_test.ps1` on the Windows console (no Python there: the input scripts come from `tools/sfc_scripts.py` run elsewhere and are put in `WorkDir\scripts`): all checks pass (60.10 frames per second over 28 s, 29 % of one core, no underrun, window samples equal the headless ones, save and Continue).
+
+Spell, summon and boss effects (captions seen: Pico Hammer, Stone Wall, Fire Wall, Fire Storm, Meteor Storm, Raise Dead, Thunder Blade, a petrify beam; fights against Dhaos with two Evil Lords, Alraune/Volt, Basilisk King, Golem/Lilith/Demitel and the random-fight casters; 80 frames sampled every 26 frames per fight, looked at as contact sheets): background fades, HDMA-style gradients, window flashes and colour-math overlays showed no visible fault at that scale. There is no reference renderer, so this is an eyeball check of 5 x 80 pictures, not a pixel comparison. `session regwatch` (steps instruction by instruction, sees CPU and HDMA writes) over about 1 100 frames of each of those five fights saw MOSAIC `$00` and SETINI `$00` only; with the earlier fights that is about 17 fights without MOSAIC or SETINI, which says nothing about the rest of the game (not scanned: the story scenes, the ending).
+
 Not reached by play: fights against groups `$B0` and `$145` to their end, dungeon save points, the story after the Toltus opening (every later state was reached by warp and poke).
 
 Not reached in this test pass (the casters section above covers the rest): real dungeon save points (the flag is poked in the field), the end of the game, any story event after the Toltus opening that was not warped to.
