@@ -27,6 +27,9 @@ for line in sys.stdin:
         a = int(w[1], 0) - 0x08000000; b = bytes.fromhex(w[2]); ram[a:a + len(b)] = b; print("ok", flush=True)
     elif w[0] == "dump":
         open(w[1], "wb").write(bytes(ram)); print("ok", flush=True)
+    elif w[0] == "ring":
+        open(w[1], "w").write("".join(f"{0x08804000 + 8 * i:08x} " + " ".join(f"{(i + r) & 0xff:x}" for r in range(32)) + "\n" for i in range(int(w[2]))))
+        print("ok", flush=True)
     elif w[0] == "stats":
         print(f"ok frames={frame} fog=12", flush=True)
     elif w[0] == "hash":
@@ -78,3 +81,12 @@ def test_changed_words_between_two_dumps():
     b = bytearray(16)
     b[8:12] = (7).to_bytes(4, "little")
     assert ps.changed(a, bytes(b)) == [(0x08000008, 0, 7)]
+
+
+def test_block_ring_and_the_blocks_only_one_scene_runs(player):
+    with ps.PspSession(*player) as s:
+        a = s.ring(5)
+        assert [pc for pc, _ in a] == [0x08804000 + 8 * i for i in range(5)] and a[2][1][:3] == [2, 3, 4] and len(a[0][1]) == 32
+        b = s.ring(3)
+        assert ps.only_in(a, b) == [0x08804018, 0x08804020] and ps.only_in(b, a) == []
+        assert ps.entered_from(a, 0x08804018) == a[2] and ps.entered_from(a, 0x08804000) is None and ps.entered_from(a, 0x1) is None
