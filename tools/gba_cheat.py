@@ -14,6 +14,8 @@ A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same word
     level WHO N                  the level field only (menus, level checks); HP/TP/stats are separate, `grow` does real level-ups
     hp WHO N                     maximum and current HP;  tp WHO N   the same for TP
     exp WHO N                    experience still needed for the next level (1 = the next won battle levels WHO up)
+    tech WHO ID...               the techniques WHO knows (ids as the Skill menu lists them: Cress 1 Demon Fang, 2 Swallow Dance, 3 Lightning Tiger
+                                 Blade, 4 Sword Rain, 5 Tiger Blade; Chester 0x25 Hell Pyre, 0x26 Ice Fang, 0x27 Thunder Blitz); `tech WHO 0` clears
     heal [WHO]                   full HP/TP and no status (KO included) for WHO or the whole party
     world X Y | world PLACE     the world-map position (pixels) or a named one (`places`); only a save edit moves the player for real
 
@@ -51,6 +53,12 @@ ITEM_IDS = 402
 GALD = (IWRAM + 0xF94, IWRAM + 0x16CC)  # u32, kept twice
 WORLD = (IWRAM + 0x19E8, IWRAM + 0x19EC)  # u32 x, y in pixels
 KO = 0x08  # bit of the status byte at character +0x4A
+TECH_LIST = 0x50  # character +0x50: the techniques learned, one id byte each in the order learned, 0 ends the list (11 seen for Cress)
+# Names of the ids seen in the Skill menu (Cress 1.. ; Chester 0x25..): a level-up that teaches a technique appends its id.
+TECHS = {
+    1: "Demon Fang", 2: "Swallow Dance", 3: "Lightning Tiger Blade", 4: "Sword Rain", 5: "Tiger Blade",
+    0x25: "Hell Pyre", 0x26: "Ice Fang", 0x27: "Thunder Blitz",
+}
 
 
 class SlotMemory:
@@ -158,6 +166,23 @@ class Char:
     status = property(lambda s: s.u(0x4A, 1), lambda s, v: s.put(0x4A, 1, v))
 
     @property
+    def techs(self) -> list[int]:
+        """Ids of the techniques learned (the Skill menu lists them; assign one to a D-pad direction there and cast it in battle with direction + A)."""
+        ids = []
+        for b in self.mem.read(self.base + TECH_LIST, 16):
+            if not b:
+                break
+            ids.append(b)
+        return ids
+
+    @techs.setter
+    def techs(self, ids) -> None:
+        ids = [int(i) for i in ids if int(i) != 0]
+        if len(ids) > 16 or any(not 1 <= i <= 255 for i in ids):
+            raise ValueError("a technique id is 1..255 and a character holds at most 16")
+        self.mem.write(self.base + TECH_LIST, bytes(ids).ljust(16, b"\0"))
+
+    @property
     def max_hp(self) -> int:
         return self.u(0x14, 2)
 
@@ -182,7 +207,8 @@ class Char:
 
     def __str__(self) -> str:
         ko = " KO" if self.status & KO else ""
-        return f"{self.index} {self.name:<8} lv {self.level:<3} exp {self.exp} (+{self.exp_next}) hp {self.hp}/{self.max_hp} tp {self.tp}/{self.max_tp}{ko}"
+        techs = " techs " + ",".join(TECHS.get(i, f"#{i}") for i in self.techs) if self.techs else ""
+        return f"{self.index} {self.name:<8} lv {self.level:<3} exp {self.exp} (+{self.exp_next}) hp {self.hp}/{self.max_hp} tp {self.tp}/{self.max_tp}{ko}{techs}"
 
 
 class Cheats:
@@ -266,6 +292,8 @@ def apply(c: Cheats, words: list[str]) -> str:
         else:
             ch.max_tp = v
             ch.tp = v
+    elif d == "tech" and len(a) >= 2:
+        c.char(a[0]).techs = [int(x, 0) for x in a[1:]]
     elif d == "heal" and len(a) <= 1:
         c.heal(a[0] if a else None)
     elif d == "world" and len(a) == 1 and a[0].lower() in PLACES:
@@ -273,7 +301,7 @@ def apply(c: Cheats, words: list[str]) -> str:
     elif d == "world" and len(a) == 2:
         c.world = (int(a[0], 0), int(a[1], 0))
     else:
-        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | heal [WHO] | world X Y|PLACE)")
+        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | heal [WHO] | world X Y|PLACE)")
     return ""
 
 
