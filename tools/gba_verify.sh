@@ -33,13 +33,15 @@ run() { # name frames script [extra args]
     printf '%-14s %6s frames  fb/audio %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s\n' "$name" "$frames" "$hl" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict"
 }
 run journey 38912 journey.txt
+run story 43924 story.txt
 run newgame 26000 newgame.txt
 for n in 1 2 3 4; do run "lang-$n" 12000 "lang-$n.txt"; done
 run save 35100 save.txt
 run continue 10500 continue.txt --save "$SAVE"
 for seed in 7919 15838 23757 12345 424242; do run "random-$seed" 20000 "random-$seed.txt"; done
+run soak 120000 soak.txt
 # --verify clones and hashes the whole machine per checked block: a few thousand frames at a dense sampling, whole scripts sparsely.
-for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "random-424242 20000 4001 random-424242.txt"; do
+for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "story 43924 4001 story.txt" "random-424242 20000 4001 random-424242.txt"; do
     read -r name frames every script <<< "$spec"
     out=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$W/scripts/$script" --verify "$every" 2>&1 | grep '^verify:')
     echo "verify $every: $name ($frames frames) -> $out"

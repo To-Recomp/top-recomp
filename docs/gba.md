@@ -50,7 +50,7 @@ Windows (`top-gba.exe`) takes the same options; the gamepad goes through XInput/
 
 ## The cover file
 
-`config/gba-eu.cover` holds runs of executed instruction addresses (`first last a|t`, ARM or Thumb, hex): addresses only, no game bytes. It is committed, like the SFC seeds (`config/sfc-jp.seeds`, ADR 0003), and is specific to the `gba-eu` dump. It can only name code the harvest scripts reached; everything else runs on the interpreter.
+`config/gba-eu.cover` holds runs of executed instruction addresses (`first last a|t`, ARM or Thumb, hex; ROM and IWRAM) and `ram ADDR LEN ROMADDR` windows: addresses only, no game bytes. It is committed, like the SFC seeds (`config/sfc-jp.seeds`, ADR 0003), and is specific to the `gba-eu` dump. It can only name code the harvest scripts reached; everything else runs on the interpreter.
 
 ```sh
 tools/gba_harvest.sh /var/tmp/top-target/release/top-gba "<rom>.gba" /var/tmp/gba-harvest   # about 6 minutes, never writes next to the ROM
@@ -88,7 +88,13 @@ Results (release build, `config/gba-eu.cover` as committed, 10 809 lifted blocks
 
 `--verify`: newgame 3 000 frames every 101st block (133 302 blocks checked), 0 mismatches. The numbers are from a loaded machine (other jobs ran), so fps varies by about 10 %; the game needs 59.7.
 
-The unlifted rest is mostly IWRAM code: the game copies a routine from the ROM into IWRAM (`0x03004300..0x03004700`, hot in every frame, probably the sound mixer) and runs it there (about 690 M of the 850 M interpreted instructions of the journey, `--stats` splits ROM and RAM); the interpreter also finishes blocks that returned early and runs code no script reached.
+The game copies routines from the ROM into IWRAM (`0x0300001C..0x030001A8` and `0x03004308..0x03004678`, hot in every frame, probably the sound mixer) and runs them there. They are lifted too: the cover file carries `ram ADDR LEN ROMADDR` lines, the lifter reads the routine from the ROM, keys its blocks by the hash of the window, and the machine hashes the IWRAM window again after any store into it (`nds-core` docs/GBA.md), so changed code would simply run on the interpreter. With the committed cover 94 % of CPU cycles are lifted (was 79 %); the table above is unchanged (same hashes). The soak row is 120 000 frames of seeded random buttons, `story` is `tools/gba-story.txt` (below), `--verify` on `story`: 288 237 blocks checked, 0 mismatches.
+
+## Play sessions (`tools/gba_session.py`)
+
+`top-gba --repl` reads commands on stdin (run N frames with keys, picture, peek/poke work RAM, in-memory snapshots, audio, backup file, power cycle). `tools/gba_session.py` drives it from a session file or from Python, records the keys and exports them as an input script (`Session.script`), which replays frame-exactly with `--script`. `tools/gba-story.txt` was made that way: the journey to its save, then from the world map into the South Forest (down through the gap south of Toltus), the Wild Boar scene and fights against Giant Bees and Bugbears (43 924 frames). Cheats used while exploring (not in the script): none reach the script; HP pokes (`0x03000A78` Cress, `0x03000D08` Chester; the character id is the first word of each 0x2xx block) only revived HP, not the KO status.
+
+Checked by playing: all five boot-menu languages (text, accents, intro quote, localized enemy names), soft reset (A+B+Start+Select returns to the health screen), a power cycle (`reset` keeps the EEPROM) followed by Continue > Data 1 > Yes loading the world map, the South Forest field, forest battles. Direct Sound: DMA1 feeds FIFO A from timer 0, SOUNDCNT_H `0x030E`, SOUNDBIAS `0x4200` (the game is mono: left equals right in the recordings; 651 s of the journey: RMS -25.5 dBFS, peak -5.2 dBFS, no clipping). Not reached: later story, other bosses.
 
 ## Saving
 
@@ -105,7 +111,7 @@ Chip size is learned like on hardware from the first request the game sends: DMA
 - Hardware catches up at the end of a CPU slice (at most 256 cycles, ending at every video event and timer overflow): a timer counter read inside a slice can be up to 256 cycles stale.
 - Headless runs touch a save only with `--save`; `--poke FRAME:ADDR:VAL` writes work RAM (cheating to reach states), `--coverage FILE` records executed ROM runs.
 - Flash saves are not implemented (SRAM and EEPROM are); AN8P uses EEPROM. ROMs larger than 16 MiB would need the EEPROM window narrowed to the top of the ROM space.
-- Code copied to RAM at run time (the hot IWRAM routine above) is not lifted: it runs on the interpreter.
+- Code copied to RAM is lifted only for the windows listed in the cover file and only while the RAM holds the lifted bytes.
 
 ## Build cost and Windows
 

@@ -9,8 +9,11 @@ Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200):
                 (frame 9000); A taps through the opening battle, cutscenes and the first dialogue (40000 frames)
   random-<seed>.txt   seeded LCG button masks every 20 frames (any button, Start and Select included), 20000 frames
                 (7919, 15838, 23757, 12345 are harvested, 424242 is the out-of-sample check)
+  soak.txt      seeded random buttons (seed 777) for 120000 frames: the long run of the acceptance table
   journey.txt   tools/gba-journey.txt: the recorded play (Toltus, world map, menu tour, three encounters, an item,
                 a save at the world map, 38912 frames), keys only
+  story.txt     tools/gba-story.txt: the journey up to its save, the world map to the South Forest, the Wild Boar scene, forest fights
+                (43924 frames), keys only
   save.txt      the journey cut after its save (35012 frames): Select > Save > Data 1 > Yes on the world map
   lang-<n>.txt  language menu Down x n (1 Deutsch, 2 Francais, 3 Italiano, 4 Espanol), then the newgame taps; 12000 frames
   continue.txt  title screen, Start, A (Continue), A (Data 1), Up (Yes), A: loads the slot a save run wrote
@@ -58,6 +61,9 @@ def newgame_events():
 
 
 JOURNEY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-journey.txt")
+STORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-story.txt")
+STORY_FRAMES = 43924
+SOAK_FRAMES = 120000
 JOURNEY_FRAMES = 38912  # length of the recorded journey
 SAVE_DONE_FRAME = 35012  # the recorded save finishes here; the journey continues with another battle
 
@@ -67,10 +73,10 @@ def field_prefix():
     return [(f, "A") for f in range(300, 9000, 50)] + [(9000, "START")] + [(f, "A") for f in range(9100, 22450, 50)]
 
 
-def journey_lines(last_frame=None):
+def journey_lines(last_frame=None, path=JOURNEY):
     """The recorded journey (tools/gba-journey.txt) as script lines, optionally cut after `last_frame`."""
     out = []
-    for line in open(JOURNEY):
+    for line in open(path):
         text = line.split("#")[0].strip()
         if text and (last_frame is None or int(text.split()[0]) <= last_frame):
             out.append(text + "\n")
@@ -104,6 +110,10 @@ def main():
             f.write(taps(language_events(n)))
     with open(os.path.join(out, "journey.txt"), "w") as f:
         f.write(journey_lines())
+    with open(os.path.join(out, "soak.txt"), "w") as f:
+        f.write(lcg_script(777, SOAK_FRAMES))
+    with open(os.path.join(out, "story.txt"), "w") as f:
+        f.write(journey_lines(path=STORY))
     with open(os.path.join(out, "save.txt"), "w") as f:
         f.write(journey_lines(SAVE_DONE_FRAME))
     for seed in (7919, 15838, 23757, 12345, 424242):  # 424242 is never harvested: the out-of-sample check
