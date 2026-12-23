@@ -1,0 +1,215 @@
+"""tools/gba_cheat.py on synthetic save slots and a stand-in session (no game data)."""
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import gba_cheat as gc  # noqa: E402
+import gba_session as gs  # noqa: E402
+
+
+def make_slot(seed=7):
+    """A slot as the EEPROM holds it: signature, filler bytes, the roster names, a valid checksum, 8-byte blocks reversed."""
+    data = bytearray(gc.SLOT_SIZE)
+    data[:16] = gc.SIGNATURE
+    x = seed
+    for i in range(0x28, 0xF98):
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        data[i] = (x >> 16) & 0xFF
+    mem = gc.SlotMemory(b"".join(bytes(data[i : i + 8][::-1]) for i in range(0, gc.SLOT_SIZE, 8)))
+    for i, name in enumerate(gc.NAMES):
+        ch = gc.Char(mem, i)
+        mem.write(ch.base + 0xC, name.capitalize().encode().ljust(8, b"\0"))
+        ch.level, ch.exp, ch.exp_next, ch.status = 1, 0, 10, 0
+        ch.max_hp = ch.hp = 100 + i
+        ch.max_tp = ch.tp = 10 + i
+    return gc.SlotMemory(mem.raw())
+
+
+def test_slot_keeps_each_8_byte_block_reversed_and_recomputes_the_checksum():
+    mem = make_slot()
+    raw = mem.raw()
+    assert raw[:8] == b"TALESOFP"[::-1] and raw[8:16] == b"HANTASIA"[::-1]
+    assert mem.valid()
+    assert struct.unpack_from("<H", mem.data, 0x12)[0] == sum(mem.data[0x20:0xFF8]) & 0xFFFF
+    mem.write(gc.IWRAM + 0xA60 + 0x20, b"\x01")  # any saved byte changes the checksum; raw() writes the new one
+    assert not mem.valid()
+    assert gc.SlotMemory(mem.raw()).valid()
+
+
+def test_slot_rejects_what_is_not_a_slot_and_addresses_it_does_not_hold():
+    with pytest.raises(ValueError, match="signature"):
+        gc.SlotMemory(bytes(gc.SLOT_SIZE))
+    with pytest.raises(ValueError, match="slot is"):
+        gc.SlotMemory(b"")
+    mem = make_slot()
+    for addr in (gc.IWRAM + 0x0100, gc.IWRAM + 0x19E0, gc.IWRAM + 0x167F + 2):  # below, in a gap, straddling the end of a window
+        with pytest.raises(ValueError, match="not in the saved"):
+            mem.read(addr, 4)
+        with pytest.raises(ValueError, match="not in the saved"):
+            mem.write(addr, b"\0\0\0\0")
+
+
+def test_windows_land_where_the_game_saves_them():
+    mem = make_slot()
+    mem.write(gc.IWRAM + 0xF94, b"\x11\x22\x33\x44")  # window B: slot 0x378 + (0xF94 - 0xA60)
+    assert bytes(mem.data[0x378 + 0xF94 - 0xA60 :][:4]) == b"\x11\x22\x33\x44"
+    mem.write(gc.IWRAM + 0x16CC, b"\x55")  # window A: slot 0x28 + (0x16CC - 0x16B8)
+    assert mem.data[0x28 + 0x16CC - 0x16B8] == 0x55
+    mem.write(gc.IWRAM + 0x19E8, b"\x66")  # the world position: slot 0x350
+    assert mem.data[0x350] == 0x66
+
+
+def test_character_fields_gald_and_world_position_round_trip_through_raw():
+    c = gc.Cheats(make_slot())
+    cress = c.char("Cress")
+    cress.level, cress.exp_next = 12, 1
+    cress.max_hp = 500
+    cress.hp = 20
+    cress.status = gc.KO
+    c.gald = 123456
+    c.world = (1968, 1032)
+    again = gc.Cheats(gc.SlotMemory(c.mem.raw()))
+    cress = again.char(0)
+    assert (cress.name, cress.level, cress.exp_next, cress.max_hp, cress.hp) == ("Cress", 12, 1, 500, 20)
+    assert cress.u(0x16, 2) == 500  # the base value next to the maximum moves with it
+    assert "KO" in str(cress)
+    assert again.gald == 123456 and again.world == (1968, 1032)
+    for a in gc.GALD:  # kept twice, both saved
+        assert int.from_bytes(again.mem.read(a, 4), "little") == 123456
+
+
+def test_heal_revives_everybody_or_one_character_and_leaves_the_rest():
+    c = gc.Cheats(make_slot())
+    for ch in c.party():
+        ch.hp, ch.tp, ch.status = 1, 0, gc.KO
+    c.heal("chester")
+    assert str(c.char(4)).endswith("hp 104/104 tp 14/14") and "KO" not in str(c.char(4))
+    assert c.char(0).hp == 1 and c.char(0).status == gc.KO
+    c.heal()
+    assert all(ch.hp == ch.max_hp and ch.tp == ch.max_tp and ch.status == 0 for ch in c.party())
+
+
+def test_items_are_one_nibble_each_even_ids_low_odd_ids_high_and_are_marked_seen():
+    c = gc.Cheats(make_slot())
+    before = c.mem.read(gc.ITEM_COUNTS, 8)
+    c.give_item(119, 9)  # Apple Gel: odd id, high nibble of byte 59
+    c.give_item(118, 3)  # its neighbour, the low nibble of the same byte
+    assert c.mem.read(gc.ITEM_COUNTS + 59, 1)[0] == 0x93
+    assert (c.item(119), c.item(118), c.item(0)) == (9, 3, before[0] & 15)
+    assert c.mem.read(gc.ITEM_SEEN + 14, 1)[0] & 0xC0 == 0xC0  # bits 118 and 119
+    c.give_item(119, 0)
+    assert c.item(119) == 0 and c.item(118) == 3
+    for bad in ((402, 1), (-1, 1), (5, 16)):
+        with pytest.raises(ValueError):
+            c.give_item(*bad)
+
+
+def test_apply_runs_the_cheat_words_and_names_a_bad_one():
+    c = gc.Cheats(make_slot())
+    for words in ("gald 77", "item 1 4", "level mint 9", "hp arche 999", "tp klarth 55", "exp suzu 1", "heal", "world toltus"):
+        gc.apply(c, words.split())
+    assert c.gald == 77 and c.item(1) == 4 and c.char("mint").level == 9
+    arche, claus = c.char(2), c.char("claus")
+    assert (arche.hp, arche.max_hp, claus.tp, claus.max_tp) == (999, 999, 55, 55)
+    assert c.char(5).exp_next == 1 and c.world == gc.PLACES["toltus"][0]
+    for words in ("gald", "fly 3", "world nowhere", "hp bob 5"):
+        with pytest.raises(ValueError):
+            gc.apply(c, words.split())
+
+
+def test_edit_rewrites_one_slot_with_a_valid_checksum_and_leaves_the_file_otherwise_alone(tmp_path, capsys):
+    other = bytes(range(256)) * 16
+    src, out = tmp_path / "a.sav", tmp_path / "b.sav"
+    src.write_bytes(make_slot().raw() + other)
+    gc.main(["edit", str(src), str(out), "gald 5000", "world 10 20"])
+    image = out.read_bytes()
+    assert len(image) == 0x2000 and image[0x1000:] == other
+    mem = gc.SlotMemory(image[:0x1000])
+    assert mem.valid() and gc.Cheats(mem).gald == 5000 and gc.Cheats(mem).world == (10, 20)
+    assert "gald 5000" in capsys.readouterr().out
+    gc.main(["show", str(out)])
+    assert "world position 10,20" in capsys.readouterr().out
+
+
+class FakeSession:
+    """Walking for `walk` runs starts a battle; `kill` attack presses win it and the game levels up whoever needs 1 exp."""
+
+    def __init__(self, walk=5, kill=3):
+        self.mem, self.walk, self.kill, self.steps, self.taps, self.log = {}, walk, kill, 0, 0, []
+        self.set(gc.MODE, 4, gc.MODE_FIELD)
+
+    def set(self, addr, size, v):
+        for i, b in enumerate(int(v).to_bytes(size, "little")):
+            self.mem[addr + i] = b
+
+    def peek(self, addr, n=16):
+        return bytes(self.mem.get(addr + i, 0) for i in range(n))
+
+    def poke(self, addr, v, size=1):
+        self.set(addr, size, v)
+
+    def mode(self):
+        return int.from_bytes(self.peek(gc.MODE, 4), "little")
+
+    def run(self, frames, keys=None):
+        self.log.append(keys)
+        if self.mode() == gc.MODE_FIELD:
+            self.steps += 1
+            if self.steps == self.walk:
+                self.set(gc.MODE, 4, gc.MODE_BATTLE)
+                self.steps = self.taps = 0
+
+    def tap(self, keys, hold=4, gap=16):
+        self.taps += 1
+        if self.mode() == gc.MODE_BATTLE and self.taps == self.kill:
+            self.set(gc.MODE, 4, gc.MODE_FIELD)
+            c = gc.Cheats(gc.SessionMemory(self))
+            for ch in c.party():
+                if ch.exp_next == 1:
+                    ch.level += 1
+                    ch.exp_next = 20
+
+
+def fake_roster():
+    s = FakeSession()
+    c = gc.Cheats(gc.SessionMemory(s))
+    for i, n in enumerate(("Cress", "Mint", "Arche", "Klarth", "Chester")):
+        ch = gc.Char(c.mem, i)
+        c.mem.write(ch.base + 0xC, n.encode().ljust(8, b"\0"))
+        ch.level, ch.exp_next, ch.max_hp, ch.hp, ch.status = 1, 10, 50, 3, gc.KO
+    return s, c
+
+
+def test_grow_walks_to_a_battle_wins_it_and_the_game_awards_each_level():
+    s, c = fake_roster()
+    assert gc.grow(s, levels=3) == 3
+    assert [c.char(i).level for i in (0, 4)] == [4, 4]  # cress and chester, one level per won battle
+    assert c.char("mint").level == 1  # not asked for
+    assert c.char("cress").hp == 50 and c.char("cress").status == 0  # healed before each round
+    assert s.mode() == gc.MODE_FIELD
+    assert s.log.count("left") and s.log.count("right")  # it steered
+
+
+def test_grow_says_so_when_no_battle_ever_comes():
+    s, _ = fake_roster()
+    s.walk = 10**9
+    with pytest.raises(RuntimeError, match="no random battle"):
+        gc.grow(s, max_steps=5)
+
+
+def test_cheat_directive_of_a_session_file_applies_to_the_running_game(tmp_path):
+    player = tmp_path / "player.py"
+    player.write_text(
+        "import sys\nmem = {}\nfor line in sys.stdin:\n    t = line.split()\n    if t[0] == 'poke':\n        mem[int(t[1], 16)] = int(t[2], 16)\n"
+        "    elif t[0] == 'peek':\n        a, n = int(t[1], 16), int(t[2])\n        print(''.join('%02x' % mem.get(a + i, 0) for i in range(n)))\n"
+        "    elif t[0] == 'quit':\n        print('ok', flush=True)\n        break\n    print('ok', flush=True)\n"
+    )
+    s = gs.Session([sys.executable, player], "rom.gba")
+    try:
+        gs.directive(s, "cheat gald 300")
+        assert gc.Cheats(gc.SessionMemory(s)).gald == 300
+    finally:
+        s.close()

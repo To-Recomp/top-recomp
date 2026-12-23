@@ -17,6 +17,7 @@ A session file is text, one directive per line, `#` starts a comment. Directives
     wait N                     N frames with no key
     mash KEY N [STEP]          tap KEY N times, one every STEP frames (default 20)
     expect fb_hash=... audio_hash=...   the last `run` printed these values
+    cheat WORDS...             a cheat of gba_cheat.py on the running game, e.g. `cheat gald 5000`, `cheat item 119 9`, `cheat heal`
 
 Pictures and logs are derived from the game: keep them out of git. Saves are written only where `save FILE` / `--save` say.
 """
@@ -240,6 +241,10 @@ def directive(s: Session, line: str) -> None:
         step = int(t[3]) if len(t) > 3 else 20
         for _ in range(int(t[2])):
             s.tap(t[1], 4, max(step - 4, 1))
+    elif d == "cheat":
+        import gba_cheat
+
+        gba_cheat.apply(gba_cheat.Cheats(gba_cheat.SessionMemory(s)), t[1:])
     elif d == "expect":
         for kv in t[1:]:
             if kv not in s.last.split():
