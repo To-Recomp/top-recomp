@@ -1797,11 +1797,15 @@ dependencies = [
  "snes-cpu",
  "snes-ppu",
  "snes-spc",
+ "snes-state",
 ]
 
 [[package]]
 name = "snes-cpu"
 version = "0.1.0"
+dependencies = [
+ "snes-state",
+]
 
 [[package]]
 name = "snes-frontend"
@@ -1825,9 +1829,19 @@ dependencies = [
 [[package]]
 name = "snes-ppu"
 version = "0.1.0"
+dependencies = [
+ "snes-state",
+]
 
 [[package]]
 name = "snes-spc"
+version = "0.1.0"
+dependencies = [
+ "snes-state",
+]
+
+[[package]]
+name = "snes-state"
 version = "0.1.0"
 
 [[package]]

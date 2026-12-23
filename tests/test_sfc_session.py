@@ -163,12 +163,9 @@ def test_unforced_battle_pokes_no_group(session):
 def test_field_scenario_main_writes_scripts_and_the_state(tmp_path, capsys):
     fake = tmp_path / "fake_session.py"
     fake.write_text(FAKE)
-    wrapper = tmp_path / "session.sh"
-    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {fake} \"$@\"\n")
-    wrapper.chmod(0o755)
     out = tmp_path / "out"
     # the stand-in takes the ROM argument as its log path
-    ss.main(["scenario", "field", "--session", str(wrapper), "--rom", str(tmp_path / "log.txt"), "--out", str(out)])
+    ss.main(["scenario", "field", "--session", sys.executable, str(fake), "--rom", str(tmp_path / "log.txt"), "--out", str(out)])
     assert (out / "scripts" / "field.txt").exists()
     assert (out / "field.state").exists()
     assert "field.state" in capsys.readouterr().out

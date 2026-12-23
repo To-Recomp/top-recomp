@@ -10,7 +10,7 @@
         s.force_battle(group=0xCA)                    # cheat: a chosen enemy group instead of the table's
         s.save_state("world.state")
 
-    sfc_session.py scenario NAME --session BIN --rom ROM --out DIR [--lock FILE]
+    sfc_session.py scenario NAME --session BIN [ARGS...] --rom ROM --out DIR [--lock FILE]
         NAME: field | world | casters | boss | inn | save     (see `SCENARIOS`; each writes DIR/NAME.state and prints what it did)
 
 Everything here is a cheat or an observation of work RAM, not play: say so when reporting. Facts below (JP dump, `$7E` offsets) were
@@ -315,7 +315,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("what", choices=["scenario"])
     ap.add_argument("name", choices=sorted(SCENARIOS))
-    ap.add_argument("--session", required=True, help="snes-core `session` example binary")
+    ap.add_argument("--session", required=True, nargs="+", help="snes-core `session` example binary (and leading arguments)")
     ap.add_argument("--rom", required=True)
     ap.add_argument("--out", required=True, help="scratch directory (states are derived from the game: never commit)")
     ap.add_argument("--lock", help="shared-machine lock file")
