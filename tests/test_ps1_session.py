@@ -57,6 +57,7 @@ def test_audio_summary_counts_blocks_that_are_not_silence(tmp_path):
     assert ps.audio_summary(log, 4) == [(1, 4, 1, 2), (5, 2, 2, 2)]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets: `serve` is POSIX only")
 def test_serve_request_sends_arguments_and_returns_console(tmp_path):
     import socket
     import threading
