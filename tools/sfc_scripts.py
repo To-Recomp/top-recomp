@@ -7,6 +7,7 @@ Writes (one `frame keys_hex` per line, a mask holds until the next line):
   newgame.txt   title -> name entry (random name) -> opening battle, then A taps (8000 frames)
   sound.txt     title -> Sound Mode (Down, Down, Start), a few songs, then random buttons without Start (6500 frames)
   title.txt     no input: intro, title, attract demo (3000 frames)
+  soak.txt      newgame, then seeded random buttons (Start included) every 20 frames to 120000 (long soak)
   random-<seed>.txt   seeded LCG button masks every 20 frames (any button, Start included)
   save.txt      field.txt up to frame 14000, then X (menu), Right x3, Down (Save), A (slot 1): with the "may save" flag
                 poked (see docs/sfc.md) the game writes slot 1; run 15600 frames
@@ -80,6 +81,8 @@ def main():
         f.write(prefix + lcg_script(777, 6000, 1250, allow_start=False))
     with open(os.path.join(out, "title.txt"), "w") as f:
         f.write("0 0\n")
+    with open(os.path.join(out, "soak.txt"), "w") as f:
+        f.write(taps(newgame) + lcg_script(2024, 120000, 2600))
     for seed in (7919, 15838, 23757, 31676, 12345, 987654321):
         with open(os.path.join(out, f"random-{seed}.txt"), "w") as f:
             f.write(lcg_script(seed, 20000))
