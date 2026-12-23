@@ -279,6 +279,14 @@ def apply(c: Cheats, words: list[str]) -> str:
 
 MODE_FIELD, MODE_WORLD, MODE_BATTLE = 0x0C, 0x0D, 0x0E
 
+# Random encounters (found with the engine's write watch, `watch` of the player's --repl, and the disassembly of the ROM):
+# a u16 countdown that every step of the field (16) or the world map (12) lowers; at 0 the game picks an enemy group from the table of the
+# current area (the area is the u32 at 0x030016E0) and starts the encounter routine, a state machine (state u32 at ENCOUNTER_STATE: 1 and 2 the
+# swirl, 3 builds the battle from the group id and the terrain in ENCOUNTER_ARGS). It only counts while the byte at 0x02004F4C is set.
+STEP_COUNTDOWN = IWRAM + 0x1524
+ENCOUNTER_STATE = IWRAM + 0x1C04
+ENCOUNTER_ARGS = IWRAM + 0x1BF8  # u32 enemy group id, u32 terrain
+
 # World-map positions checked by warping there (edit + Continue) and walking in; what entering does is noted.
 PLACES = {
     "toltus": ((736, 2400), "walk up: the Village of Toltus, south gate"),
@@ -330,6 +338,27 @@ def grow(session, levels: int = 1, who_=("cress", "chester"), steer=("left", "ri
         else:
             raise RuntimeError("the battle did not end")
     return levels
+
+
+def start_battle(session, group=None, steer=("left", "right", "up", "down"), step=6, max_steps=120) -> int:
+    """Start a battle at once: the step countdown is set to 1, the party walks (`steer` in turn, `step` frames each) until the encounter routine
+    runs and, when `group` is given, the enemy group is replaced before the battle is built (0 = Red Roper, 5 = Dhaos, ...: any id the game's
+    group table holds). Returns the group id once the game is in battle mode (0xE); raises when none starts. Needs a field or world map with encounters."""
+    u32 = lambda a: int.from_bytes(session.peek(a, 4), "little")
+    session.poke(STEP_COUNTDOWN, 1, 2)
+    for i in range(max_steps):
+        session.run(step, steer[i % len(steer)])
+        if u32(ENCOUNTER_STATE) >= 2 or u32(MODE) == MODE_BATTLE:
+            break
+    else:
+        raise RuntimeError("no encounter started: is this a field with random encounters?")
+    if group is not None:
+        session.poke(ENCOUNTER_ARGS, group, 4)
+    for _ in range(max_steps):
+        if u32(MODE) == MODE_BATTLE:
+            return group if group is not None else int.from_bytes(session.peek(IWRAM + 0x1522, 2), "little")
+        session.run(step, "none")
+    raise RuntimeError("the encounter did not turn into a battle")
 
 
 def main(argv=None) -> None:

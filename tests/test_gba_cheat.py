@@ -200,6 +200,54 @@ def test_grow_says_so_when_no_battle_ever_comes():
         gc.grow(s, max_steps=5)
 
 
+class FakeEncounters(FakeSession):
+    """The encounter routine as found in the game: a step countdown, a state word that reaches 2 (swirl) and 3 (build the battle from the
+    argument words, store the group where the game keeps it) and then battle mode. Only the arguments written *before* state 3 count."""
+
+    def __init__(self, natural_group=3, enabled=True):
+        super().__init__()
+        self.natural, self.built, self.enabled, self.swirl = natural_group, None, enabled, 0
+        self.set(gc.STEP_COUNTDOWN, 2, 2640)
+        self.set(gc.ENCOUNTER_ARGS, 4, natural_group)
+
+    def run(self, frames, keys=None):
+        self.log.append(keys)
+        u = lambda a, n=4: int.from_bytes(self.peek(a, n), "little")
+        if self.mode() != gc.MODE_FIELD:
+            return
+        walking = keys not in (None, "none")
+        if self.enabled and walking and u(gc.STEP_COUNTDOWN, 2):
+            self.set(gc.STEP_COUNTDOWN, 2, max(0, u(gc.STEP_COUNTDOWN, 2) - 16))
+            if u(gc.STEP_COUNTDOWN, 2) == 0:
+                self.set(gc.ENCOUNTER_STATE, 4, 2)
+                self.set(gc.ENCOUNTER_ARGS, 4, self.natural)  # chosen from the area's table when the countdown ends
+        if u(gc.ENCOUNTER_STATE) == 2:
+            self.swirl += 1
+            if self.swirl == 5:
+                self.built = u(gc.ENCOUNTER_ARGS)
+                self.set(gc.IWRAM + 0x1522, 2, self.built)
+                self.set(gc.MODE, 4, gc.MODE_BATTLE)
+
+
+def test_start_battle_forces_the_countdown_and_replaces_the_group_before_the_battle_is_built():
+    s = FakeEncounters()
+    assert gc.start_battle(s, 40) == 40
+    assert s.built == 40 and s.mode() == gc.MODE_BATTLE
+    s = FakeEncounters(natural_group=3)
+    assert gc.start_battle(s) == 3 and s.built == 3  # no group asked for: the game's own pick
+
+
+def test_start_battle_says_so_when_the_area_has_no_encounters():
+    with pytest.raises(RuntimeError, match="no encounter started"):
+        gc.start_battle(FakeEncounters(enabled=False), 5, max_steps=10)
+
+
+def test_battle_directive_of_a_session_file_starts_it_against_the_group(monkeypatch):
+    s = FakeEncounters()
+    gs.directive(s, "battle 100")
+    assert s.built == 100
+
+
 def test_cheat_directive_of_a_session_file_applies_to_the_running_game(tmp_path):
     player = tmp_path / "player.py"
     player.write_text(
