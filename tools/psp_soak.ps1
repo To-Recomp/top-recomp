@@ -1,0 +1,51 @@
+# Soak run of a windowed PSP player (top_psp.exe) on Windows: scripted input, optional process stalls, then the player's own sound counters.
+#
+#   powershell -File psp_soak.ps1 -Player top_psp.exe -Disc <image> -WorkDir <scratch> -Frames 3600 [-MashFirst 1700 -MashLast 3500 -MashStep 90 -MashButton circle]
+#              [-Stalls "12:2,24:3"] [-Label text]
+#
+# Needs a desktop that draws windows: start it through win_console.ps1 over SSH. The player runs with --window --frames N (the SDL window and the
+# default audio device, WASAPI); -Stalls AT:FOR suspends the process (NtSuspendProcess) for FOR seconds AT seconds after the start, what a busy
+# host does to a player. Prints the summary the player writes on stderr ("ran ...", "sound: N underruns ...", "sound device: ...", "window: ...")
+# and one JSON-like line. Only the started process is touched.
+param(
+    [Parameter(Mandatory)][string]$Player,
+    [Parameter(Mandatory)][string]$Disc,
+    [Parameter(Mandatory)][string]$WorkDir,
+    [Parameter(Mandatory)][int]$Frames,
+    [int]$MashFirst = 0, [int]$MashLast = 0, [int]$MashStep = 90, [string]$MashButton = "circle", [int]$MashHold = 4,
+    [string]$Stalls = "",
+    [string]$Label = "soak"
+)
+$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class Nt {
+  [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);
+  [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);
+}
+"@
+New-Item -ItemType Directory -Force $WorkDir | Out-Null
+$ms = Join-Path $WorkDir "memstick"; New-Item -ItemType Directory -Force $ms | Out-Null
+$log = Join-Path $WorkDir "$Label.err"
+$args1 = @("--disc", "`"$Disc`"", "--ms-root", "`"$ms`"", "--window", "--frames", "$Frames", "--title", "psp-soak")
+if ($MashLast -gt 0) { for ($f = $MashFirst; $f -le $MashLast; $f += $MashStep) { $args1 += @("--press", "${f}:${MashButton}:${MashHold}") } }
+$p = Start-Process $Player -ArgumentList $args1 -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
+$null = $p.Handle
+$t0 = Get-Date
+try {
+    foreach ($s in ($Stalls -split "," | ? { $_ })) {
+        $at, $for = $s -split ":"
+        $wait = [double]$at - ((Get-Date) - $t0).TotalSeconds
+        if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
+        if ($p.HasExited) { break }
+        $null = [Nt]::NtSuspendProcess($p.Handle)
+        Start-Sleep -Milliseconds ([int]([double]$for * 1000))
+        $null = [Nt]::NtResumeProcess($p.Handle)
+    }
+    $limit = [int]($Frames / 59.94 * 3 + 120)
+    if (-not $p.WaitForExit($limit * 1000)) { "FAIL: still running after $limit s"; Stop-Process -Id $p.Id -Force; exit 1 }
+}
+finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+"exit code $($p.ExitCode), wall {0:N1} s" -f ((Get-Date) - $t0).TotalSeconds
+Get-Content $log | ? { $_ -match "^(ran |sound|window:|game thread:)" }
+exit $p.ExitCode
