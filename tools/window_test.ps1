@@ -191,9 +191,10 @@ if ($System -in "ps1", "psp") {
 
 # Scripts are written by sfc_scripts.py / gba_scripts.py; the archive's Python runs them.
 $py = Join-Path (Split-Path $tools) "runtime\python\python.exe"
-if (-not (Test-Path $py)) { $py = (Get-Command python -ErrorAction Stop).Source }
+if (-not (Test-Path $py)) { $py = (Get-Command python -ErrorAction SilentlyContinue).Source }
 $scripts = Join-Path $WorkDir "scripts"
-& $py (Join-Path $tools "${System}_scripts.py") $scripts | Out-Null
+if ($py) { & $py (Join-Path $tools "${System}_scripts.py") $scripts | Out-Null }
+elseif (-not (Test-Path (Join-Path $scripts "field.txt")) -and -not (Test-Path (Join-Path $scripts "newgame.txt"))) { throw "no Python here: generate the input scripts elsewhere (tools/${System}_scripts.py DIR) and put them in $scripts" }
 
 if ($Only -contains "window") {
     "--- window"
