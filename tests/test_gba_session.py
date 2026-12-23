@@ -23,7 +23,7 @@ for line in sys.stdin:
         frames = snaps[t[1]]
         print(f"frame={frames}")
     elif t[0] == "bad":
-        print("err no such thing")
+        print("err no such thing", flush=True)
         continue
     elif t[0] == "quit":
         print("ok")
