@@ -23,11 +23,15 @@ Pictures and logs are derived from the game: keep them out of git. Saves are wri
 from __future__ import annotations
 
 import argparse
-import fcntl
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    import fcntl  # the shared-machine lock (Linux); absent on Windows
+except ImportError:
+    fcntl = None
 
 BITS = {"a": 1, "b": 2, "select": 4, "start": 8, "right": 0x10, "left": 0x20, "up": 0x40, "down": 0x80, "r": 0x100, "l": 0x200}
 
@@ -69,7 +73,7 @@ class _Held:
 class Session:
     def __init__(self, player, rom, out=None, save=None, interp=False, lock=None):
         """`lock`: a lock file held (flock) while a `run` executes, so that a long session does not hog a shared machine between commands."""
-        self.lock = open(lock, "a") if lock else None
+        self.lock = open(lock, "a") if lock and fcntl else None
         self.out = Path(out) if out else None
         if self.out:
             self.out.mkdir(parents=True, exist_ok=True)
