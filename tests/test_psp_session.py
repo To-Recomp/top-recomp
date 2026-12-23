@@ -1,4 +1,3 @@
-import stat
 import sys
 from pathlib import Path
 
@@ -41,12 +40,11 @@ for line in sys.stdin:
 def player(tmp_path):
     p = tmp_path / "fake_player"
     p.write_text(FAKE)
-    p.chmod(p.stat().st_mode | stat.S_IEXEC)
-    return str(p)
+    return sys.executable, str(p)
 
 
 def test_a_session_runs_frames_and_reads_and_writes_memory(player):
-    with ps.PspSession(player) as s:
+    with ps.PspSession(*player) as s:
         assert s.run(120) == 120
         assert s.tap("cross", hold=3, wait=10) == 133
         s.poke32(0x08000008, 0xDEADBEEF)
@@ -62,14 +60,14 @@ def test_a_session_runs_frames_and_reads_and_writes_memory(player):
 
 
 def test_an_error_answer_raises_and_the_session_goes_on(player):
-    with ps.PspSession(player) as s:
+    with ps.PspSession(*player) as s:
         with pytest.raises(ps.SessionError):
             s.press("nonsense")
         assert s.run(1) == 1
 
 
 def test_a_game_that_ends_is_reported(player):
-    s = ps.PspSession(player)
+    s = ps.PspSession(*player)
     s.close()
     with pytest.raises(ps.SessionError):
         s.run(1)
