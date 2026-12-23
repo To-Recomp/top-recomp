@@ -1,0 +1,177 @@
+"""tools/sfc_session.py against a stand-in `session` that speaks its line protocol (no game needed)."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import sfc_session as ss  # noqa: E402
+
+# Every reply line is flushed: a stand-in that leaves lines in a pipe buffer would hang the driver (run these tests with
+# `env -u PYTHONUNBUFFERED` to make sure of it).
+FAKE = r"""
+import json, sys
+log_path = sys.argv[1]
+mem = {}
+frame = 0
+door_after = 3          # the third `seq up` brings the door's target into the map word
+seq_up = 0
+log = open(log_path, "a")
+def out(*lines):
+    for l in lines:
+        sys.stdout.write(l + "\n")
+        sys.stdout.flush()
+for line in sys.stdin:
+    t = line.split()
+    log.write(line); log.flush()
+    c = t[0]
+    if c == "peek":
+        a, n = int(t[1], 16), int(t[2]) if len(t) > 2 else 1
+        out(f"{a:05x}: " + " ".join(f"{mem.get(a + i, 0):02x}" for i in range(n)))
+        assert n <= 16
+    elif c == "poke":
+        a = int(t[1], 16)
+        for i, v in enumerate(t[2:]):
+            mem[a + i] = int(v, 16)
+    elif c in ("run", "seq"):
+        frame += 4
+        if c == "seq" and t[1].startswith("up."):
+            seq_up += 1
+            if seq_up == door_after:
+                mem[0x21A1], mem[0x21A2], mem[0x21A4], mem[0x21A5] = 9, 0, 5, 6
+    elif c == "call":
+        if t[1] == "bad":
+            out("ERR call_long: emulation mode")
+            continue
+        mem[0x70000] = 1  # the routine ran
+        out("returned after 12 instructions, a=0000 x=0000 y=0000 carry=0")
+    elif c == "break":
+        out("stopped at ca8869 in frame 7")
+    elif c == "savestate":
+        open(t[1], "w").write(json.dumps({str(k): v for k, v in mem.items()}))
+    elif c == "quit":
+        out(f"ok {frame}")
+        break
+    out(f"ok {frame}")
+"""
+
+
+@pytest.fixture
+def session(tmp_path):
+    fake = tmp_path / "fake_session.py"
+    fake.write_text(FAKE)
+    log = tmp_path / "log.txt"
+    s = ss.SfcSession([sys.executable, str(fake)], str(log), stderr=None)  # argv: fake, ROM argument = the log path
+    s.log = log
+    yield s
+    s.close()
+
+
+def commands(s):
+    return [l.split() for l in s.log.read_text().splitlines()]
+
+
+def test_keymask_accepts_names_hex_and_nothing_and_rejects_unknown_keys():
+    assert ss.keymask("right+a") == 0x180
+    assert ss.keymask("0x30") == 0x30
+    assert ss.keymask("-") == 0
+    with pytest.raises(KeyError):
+        ss.keymask("fire")
+
+
+def test_peek_reads_long_ranges_in_sixteen_byte_commands_and_returns_the_bytes_in_order(session):
+    session.poke(0x100, *range(40))
+    assert list(session.peek(0x100, 40)) == list(range(40))
+    peeks = [c for c in commands(session) if c[0] == "peek"]
+    assert [(c[1], c[2]) for c in peeks] == [("100", "16"), ("110", "16"), ("120", "8")]
+
+
+def test_poke_int_is_little_endian_and_masks_each_byte(session):
+    session.poke_int(0x6AFF, 0x12345, 3)
+    assert list(session.peek(0x6AFF, 3)) == [0x45, 0x23, 0x01]
+    assert session.peek_int(0x6AFF, 3) == 0x12345
+
+
+def test_an_err_reply_raises_with_the_command_and_a_finished_session_is_reported(session):
+    with pytest.raises(ss.SessionError, match="call bad.*emulation mode"):
+        session.cmd("call bad")
+    session.close()
+    with pytest.raises(ss.SessionError, match="ended"):
+        session.cmd("run 1")
+
+
+def test_add_member_runs_the_join_routine_with_the_slot_record_and_puts_direct_page_20_back(session):
+    session.poke(0x20, 0x77)
+    session.add_member(ss.MINT, 2)
+    cmds = commands(session)
+    call = next(c for c in cmds if c[0] == "call")
+    assert call == ["call", "c8898f", f"x={0x6A91 + 0x200:x}"]
+    # $20 held the character id while the routine ran, and the caller's value is back afterwards
+    before = cmds.index(call)
+    assert cmds[before - 1] == ["poke", "20", "2"]
+    assert cmds[before + 1] == ["poke", "20", "77"]
+
+
+def test_members_are_the_slots_whose_character_byte_is_not_zero(session):
+    session.poke(ss.PARTY + ss.CHAR, 1)
+    session.poke(ss.PARTY + 2 * ss.SLOT + ss.CHAR, 2)
+    assert session.members() == [0, 2]
+
+
+def test_learn_all_techs_and_spells_set_flags_at_their_tables(session):
+    session.learn_all_techs()
+    session.learn_all_spells(2)
+    assert list(session.peek(ss.TECH_FLAGS, 15)) == [1] * 15
+    assert list(session.peek(ss.SPELL_FLAGS + 0x40, 27)) == [1] * 27
+    assert session.peek(ss.SPELL_FLAGS + 0x40 + 27)[0] == 0
+    assert session.peek(ss.TECH_FLAGS - 1)[0] == 0
+
+
+def test_warp_walks_until_the_door_target_appears_then_rewrites_map_and_tile(session):
+    session.warp(0x400, 0x28, 0x60)
+    cmds = commands(session)
+    assert len([c for c in cmds if c[0] == "seq" and c[1] == "up.4"]) == 3
+    assert list(session.peek(ss.MAP_DOOR, 5)) == [0x00, 0x04, 0, 0x28, 0x60]
+    assert cmds[-1][:2] == ["seq", "-.300"] or cmds[-2][:2] == ["seq", "-.300"]
+
+
+def test_warp_without_a_door_gives_up_instead_of_poking(session):
+    with pytest.raises(ss.SessionError, match="no door"):
+        session.warp(0x400, tries=2)  # the stand-in shows the door only on the third step
+    assert list(session.peek(ss.MAP_DOOR, 5)) == [0] * 5
+
+
+def test_forced_group_is_written_at_the_encounter_breakpoint_not_before(session):
+    session.force_battle(group=0xCA)
+    cmds = commands(session)
+    names = [c[0] for c in cmds]
+    brk = names.index("break")
+    assert cmds[brk][2] == "ca8869"
+    poke_group = next(i for i, c in enumerate(cmds) if c[:2] == ["poke", "3c0"])
+    assert cmds[poke_group][2:] == ["ca", "0"]
+    assert poke_group > brk
+    assert not any(c[:2] == ["poke", "3c0"] for c in cmds[:brk])
+    assert cmds[0][:3] == ["poke", "143c", "1"], "the step counter is set to fire on the next step"
+
+
+def test_unforced_battle_pokes_no_group(session):
+    session.force_battle()
+    assert not any(c[0] == "break" or c[:2] == ["poke", "3c0"] for c in commands(session))
+
+
+def test_field_scenario_main_writes_scripts_and_the_state(tmp_path, capsys):
+    fake = tmp_path / "fake_session.py"
+    fake.write_text(FAKE)
+    out = tmp_path / "out"
+    # the stand-in takes the ROM argument as its log path
+    ss.main(["scenario", "field", "--session", sys.executable, str(fake), "--rom", str(tmp_path / "log.txt"), "--out", str(out)])
+    assert (out / "scripts" / "field.txt").exists()
+    assert (out / "field.state").exists()
+    assert "field.state" in capsys.readouterr().out
+    load = [c for c in (tmp_path / "log.txt").read_text().splitlines() if c.startswith("load ")]
+    assert load == [f"load {out / 'scripts' / 'field.txt'} {ss.FIELD_FRAME}"]
+
+
+def test_every_scenario_name_has_a_function():
+    assert sorted(ss.SCENARIOS) == ["boss", "casters", "field", "inn", "save", "world"]
