@@ -22,6 +22,11 @@ A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same word
                                  ... is not decoded, but N = 500 turns 10-damage hits on a late boss into 400-damage hits
     equip WHO ID...              the equipment in the order of the Equip screen (weapon, body, shield, head, arm, accessory 1, accessory 2; 0 = none),
                                  ids as item names: 162 Long Sword .. 187 Excalibur, 208 Short Bow .. 219 Berserker Bow, 253 Leather Armor .. 264 Golden Armor
+    party WHO...                 who is in the party (up to four, in the order of the field menu and the battle; the first one is the character the player
+                                 controls in a battle; the others fight on their own): found as the four u16 character ids at 0x03000F80 (Cress 1, Mint 2,
+                                 Arche 3, Klarth 4, Chester 5, Suzu 6), verified in the field menu (Cress, Mint, Arche, Klarth listed); saved with the slot
+    language NAME|N              english, deutsch, francais, italiano, espanol (0..4): the language of the menus and of the maps loaded from now on, in a running
+                                 session only (EWRAM 0x020032E0, found by diffing the boot-menu choices; the game restores the saved one on Continue)
     heal [WHO]                   full HP/TP and no status (KO included) for WHO or the whole party
     hurt WHO HP [TP]             current HP (and TP) only, the maximum stays; HP 0 knocks WHO out (status KO)
     world X Y | world PLACE     the world-map position (pixels) or a named one (`places`); only a save edit moves the player for real
@@ -57,6 +62,10 @@ NAMES = ("cress", "mint", "arche", "claus", "chester", "suzu", "rhea", "brambert
 ITEM_COUNTS = IWRAM + 0xF9C  # one nibble per item id: even ids low, odd ids high
 ITEM_SEEN = IWRAM + 0x14AC  # one bit per item id
 ITEM_IDS = 402
+LANGUAGE = 0x020032E0  # EWRAM byte: 1 English, 2 Deutsch, 3 Francais, 4 Italiano, 5 Espanol (the order of the boot menu); poked live it switches the
+# menus at once and the text of every map loaded afterwards; Continue sets it back to the language the slot was saved in
+LANGUAGES = ("english", "deutsch", "francais", "italiano", "espanol")
+PARTY = IWRAM + 0xF80  # four u16 character ids (record index + 1), 0 = empty slot; the field menu and the battle list them in this order
 GALD = (IWRAM + 0xF94, IWRAM + 0x16CC)  # u32, kept twice
 WORLD = (IWRAM + 0x19E8, IWRAM + 0x19EC)  # u32 x, y in pixels
 KO = 0x08  # bit of the status byte at character +0x4A
@@ -308,6 +317,32 @@ class Cheats:
             raise ValueError(f"item ids are 0..{ITEM_IDS - 1}")
 
     @property
+    def language(self) -> int:
+        """0 English, 1 Deutsch, 2 Francais, 3 Italiano, 4 Espanol (running session only: the language is not in the saved windows)."""
+        return self.mem.read(LANGUAGE, 1)[0] - 1
+
+    @language.setter
+    def language(self, n) -> None:
+        n = LANGUAGES.index(n.lower()) if isinstance(n, str) and not n.isdigit() else int(n)
+        if not 0 <= n < len(LANGUAGES):
+            raise ValueError(f"language 0..{len(LANGUAGES) - 1} ({', '.join(LANGUAGES)})")
+        self.mem.write(LANGUAGE, bytes([n + 1]))
+
+    @property
+    def party_ids(self) -> list[int]:
+        """The party as character indices (0..7), in order."""
+        raw = self.mem.read(PARTY, 8)
+        ids = [int.from_bytes(raw[i : i + 2], "little") for i in range(0, 8, 2)]
+        return [i - 1 for i in ids if 1 <= i <= len(NAMES)]
+
+    @party_ids.setter
+    def party_ids(self, who_) -> None:
+        ids = [who(w) for w in who_]
+        if not 1 <= len(ids) <= 4 or len(set(ids)) != len(ids):
+            raise ValueError("a party is one to four different characters")
+        self.mem.write(PARTY, b"".join((i + 1).to_bytes(2, "little") for i in ids) + bytes(8 - 2 * len(ids)))
+
+    @property
     def world(self) -> tuple[int, int]:
         return tuple(int.from_bytes(self.mem.read(a, 4), "little") for a in WORLD)
 
@@ -322,7 +357,7 @@ class Cheats:
 
     def report(self) -> str:
         x, y = self.world
-        return "\n".join([*map(str, self.party()), f"gald {self.gald}", f"world position {x},{y}"])
+        return "\n".join([*map(str, self.party()), f"party {' '.join(NAMES[i] for i in self.party_ids)}", f"gald {self.gald}", f"world position {x},{y}"])
 
 
 def apply(c: Cheats, words: list[str]) -> str:
@@ -352,6 +387,10 @@ def apply(c: Cheats, words: list[str]) -> str:
         c.char(a[0]).set_stats(int(a[1], 0))
     elif d == "equip" and len(a) >= 2:
         c.char(a[0]).equipment = [int(x, 0) for x in a[1:]]
+    elif d == "language" and len(a) == 1:
+        c.language = a[0]
+    elif d == "party" and a:
+        c.party_ids = a
     elif d == "heal" and len(a) <= 1:
         c.heal(a[0] if a else None)
     elif d == "hurt" and len(a) in (2, 3):
@@ -361,7 +400,7 @@ def apply(c: Cheats, words: list[str]) -> str:
     elif d == "world" and len(a) == 2:
         c.world = (int(a[0], 0), int(a[1], 0))
     else:
-        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | skill WHO ID... | equip WHO ID... | stats WHO N | heal [WHO] | hurt WHO HP [TP] | world X Y|PLACE)")
+        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | skill WHO ID... | equip WHO ID... | party WHO... | language NAME|N | stats WHO N | heal [WHO] | hurt WHO HP [TP] | world X Y|PLACE)")
     return ""
 
 
@@ -395,24 +434,32 @@ PLACES = {
 }
 
 
-def boot(player, rom, save, slot: int = 1, lock=None, interp: bool = False, out=None):
+def boot_events(slot: int = 1):
+    """The key taps `boot` plays: A through the language menu (English), health screen and intro, Start at the title screen, Continue, the slot, Yes."""
+    events = [(f, "A") for f in range(300, 9000, 50)] + [(9000, "START"), (9100, "A")]
+    if slot == 2:
+        events.append((9150, "DOWN"))
+    return events + [(9200, "A"), (9300, "UP"), (9320, "A")]
+
+
+def boot(player, rom, save, slot: int = 1, lock=None, interp: bool = False, out=None, language: int = 0):
     """A `gba_session.Session` on `save` (a file the player may write to), taken through the language menu, intro and title screen to
-    Continue > Data `slot` > Yes: the world map at the saved position, as `gba_scripts.continue_events` does (about 10 500 frames)."""
+    Continue > Data `slot` > Yes: the world map at the saved position, as `gba_scripts.continue_events` does (about 10 500 frames).
+    `language` (0 English, 1 Deutsch, 2 Francais, 3 Italiano, 4 Espanol) is poked in once the world map shows: Continue restores the language the
+    save was made in (the menu choice at boot is lost), so picking it in the menu would not do."""
     import tempfile
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import gba_scripts
     from gba_session import Session
 
-    events = [(f, "A") for f in range(300, 9000, 50)] + [(9000, "START"), (9100, "A")]
-    if slot == 2:
-        events.append((9150, "DOWN"))
-    events += [(9200, "A"), (9300, "UP"), (9320, "A")]
     s = Session(player, rom, out=out, save=save, interp=interp, lock=lock)
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "continue.txt"
-        script.write_text(gba_scripts.taps(events))
+        script.write_text(gba_scripts.taps(boot_events(slot)))
         s.play(script, 10500)
+    if language:
+        Cheats(SessionMemory(s)).language = language
     return s
 
 

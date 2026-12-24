@@ -2,14 +2,16 @@
 # Acceptance run of the lifted GBA player: every script runs lifted and with --interp, frame and audio hashes must be
 # identical; --verify additionally replays every N-th recompiled block on the interpreter and compares CPU, memory and cycles.
 #
-# usage: tools/gba_verify.sh PLAYER ROM WORK_DIR [scenarios [NAME]]
+# usage: tools/gba_verify.sh PLAYER ROM WORK_DIR [scenarios [NAME] | soaks]
 #   scenarios  only the recorded play scenarios (tools/gba_scenarios.py) and their --verify rows, only NAME when given
+#   soaks      only the two 330 000 frame soaks: random buttons from a new game, and random buttons from Continue on the strong party's save
+#              (lifted against --interp: frame hash, audio hash and the final save file must be equal)
 #   PLAYER    `top-gba` built with the ROM lifted (see `top prepare`)
 #   ROM       the EU dump (AN8P)
 #   WORK_DIR  scratch directory (scripts, a scratch save, the table), never next to the ROM
 # Prints one line per script: frames, hashes, lifted share of CPU cycles and fps of both runs; exits 1 on any mismatch.
 set -uo pipefail
-[ $# -eq 3 ] || [ "${4:-}" = scenarios ] || { sed -n '2,11p' "$0" | cut -c3-; exit 2; }
+[ $# -eq 3 ] || [ "${4:-}" = scenarios ] || [ "${4:-}" = soaks ] || { sed -n '2,13p' "$0" | cut -c3-; exit 2; }
 BIN=$1 ROM=$2 W=$3 ONLY=${4:-all} NAME=${5:-}
 want() { [ -z "$NAME" ] || [ "$NAME" = "$1" ]; }
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -60,10 +62,27 @@ scenario() { # name frames
     [ -n "$hl" ] && [ "$hl" = "$hi" ] && [ "$sl" = "$si" ] || { verdict=MISMATCH; bad=1; }
     printf '%-14s %6s frames  fb/audio %s  save %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s\n' "$name" "$frames" "$hl" "${sl:0:12}" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict"
 }
+if [ "$ONLY" != soaks ]; then
 want boss && scenario boss 100000
 want gameover && scenario gameover 100000
 want saves && scenario saves 100000
 want euclid && scenario euclid 100000
+fi
+if [ "$ONLY" = soaks ]; then
+soak() { # name frames script [save-scenario]: both players start from copies of the same save, the saves are compared at the end
+    local name=$1 frames=$2 script=$3 sc=${4:-} hl hi sl si verdict=ok lo io
+    if [ -n "$sc" ]; then python3 "$HERE/gba_scenarios.py" save "$sc" "$SAVE" "$W/soak-$name.sav"; else rm -f "$W/soak-$name.sav"; fi
+    [ -f "$W/soak-$name.sav" ] && { cp "$W/soak-$name.sav" "$W/soak-$name-l.sav"; cp "$W/soak-$name.sav" "$W/soak-$name-i.sav"; } || rm -f "$W/soak-$name-l.sav" "$W/soak-$name-i.sav"
+    lo=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$W/scripts/$script" --save "$W/soak-$name-l.sav" --stats 2>&1)
+    io=$(nice -n 19 "$BIN" "$ROM" --interp --headless --frames "$frames" --script "$W/scripts/$script" --save "$W/soak-$name-i.sav" --stats 2>&1)
+    hl=$(echo "$lo" | hash_of) hi=$(echo "$io" | hash_of)
+    sl=$(sha256sum < "$W/soak-$name-l.sav" 2>/dev/null) si=$(sha256sum < "$W/soak-$name-i.sav" 2>/dev/null)
+    [ -n "$hl" ] && [ "$hl" = "$hi" ] && [ "$sl" = "$si" ] || { verdict=MISMATCH; bad=1; }
+    printf '%-14s %6s frames  fb/audio %s  save %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s\n' "$name" "$frames" "$hl" "${sl:0:12}" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict"
+}
+soak random-300k 330000 soak-300k.txt
+soak strong-300k 330000 soak-strong.txt boss
+fi
 if [ "$ONLY" = all ]; then
 # --verify clones and hashes the whole machine per checked block: a few thousand frames at a dense sampling, whole scripts sparsely.
 for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "story 43924 4001 story.txt" "random-424242 20000 4001 random-424242.txt"; do
@@ -74,6 +93,7 @@ for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "sto
 done
 fi
 for spec in "boss 100000 4001" "gameover 100000 4001" "saves 100000 4001" "euclid 100000 4001"; do
+    [ "$ONLY" = soaks ] && break
     read -r name frames every <<< "$spec"
     want "$name" || continue
     read -ra args < "$HERE/gba-sc-$name.args"

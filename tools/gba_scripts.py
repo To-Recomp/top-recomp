@@ -10,6 +10,10 @@ Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200):
   random-<seed>.txt   seeded LCG button masks every 20 frames (any button, Start and Select included), 20000 frames
                 (7919, 15838, 23757, 12345 are harvested, 424242 is the out-of-sample check)
   soak.txt      seeded random buttons (seed 777) for 120000 frames: the long run of the acceptance table
+  soak-300k.txt seeded random buttons (seed 2024) for 330000 frames from a new game (the 300 000 frame equivalence soak), with a Select+L+R chord
+                every 1200 frames: random play puts the game to sleep (Field menu > Sleep, BIOS Stop) and the chord is what wakes it
+  soak-strong.txt  title screen, Continue > Data 1, then seeded random buttons (seed 4096, the same chord) up to frame 330000: run it on a save with
+                the strong party of `gba_scenarios.py save boss` so that random play wins its battles and goes further than level 1 can
   journey.txt   tools/gba-journey.txt: the recorded play (Toltus, world map, menu tour, three encounters, an item,
                 a save at the world map, 38912 frames), keys only
   story.txt     tools/gba-story.txt: the journey up to its save, the world map to the South Forest, the Wild Boar scene, forest fights
@@ -34,7 +38,9 @@ def taps(events):
     return "".join(f"{f} {m:x}\n" for f, m in sorted(ev.items()))
 
 
-def lcg_script(seed, frames, first=1):
+def lcg_script(seed, frames, first=1, wake=0):
+    """Seeded random buttons every 20 frames. `wake` N: every N frames the slot presses Select+L+R instead, the chord that ends the BIOS Stop the game
+    enters from Field menu > Sleep (KEYCNT 0x8304): without it random play falls asleep within some 10 000 frames and a long run is a white screen."""
     buttons = list(KEY.values())
     state = seed & 0xFFFFFFFF
 
@@ -50,6 +56,8 @@ def lcg_script(seed, frames, first=1):
             mask |= buttons[nxt() % len(buttons)]
             if nxt() % 3 == 0:
                 mask |= buttons[nxt() % len(buttons)]
+        if wake and (f - first) % wake < 20:
+            mask = KEY["SELECT"] | KEY["L"] | KEY["R"]
         out.append(f"{f} {mask:x}\n")
     return "".join(out)
 
@@ -64,6 +72,8 @@ JOURNEY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-journey.
 STORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-story.txt")
 STORY_FRAMES = 43924
 SOAK_FRAMES = 120000
+SOAK_LONG_FRAMES = 330000
+WAKE_EVERY = 1200  # the long soaks press Select+L+R this often (see lcg_script)
 JOURNEY_FRAMES = 38912  # length of the recorded journey
 SAVE_DONE_FRAME = 35012  # the recorded save finishes here; the journey continues with another battle
 
@@ -112,6 +122,10 @@ def main():
         f.write(journey_lines())
     with open(os.path.join(out, "soak.txt"), "w") as f:
         f.write(lcg_script(777, SOAK_FRAMES))
+    with open(os.path.join(out, "soak-300k.txt"), "w") as f:
+        f.write(lcg_script(2024, SOAK_LONG_FRAMES, wake=WAKE_EVERY))
+    with open(os.path.join(out, "soak-strong.txt"), "w") as f:
+        f.write(taps(continue_events()) + lcg_script(4096, SOAK_LONG_FRAMES, first=10500, wake=WAKE_EVERY))
     with open(os.path.join(out, "story.txt"), "w") as f:
         f.write(journey_lines(path=STORY))
     with open(os.path.join(out, "save.txt"), "w") as f:

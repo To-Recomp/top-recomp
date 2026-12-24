@@ -26,6 +26,26 @@ class ScriptTests(unittest.TestCase):
         for _, mask in parse(gba_scripts.lcg_script(99, 5000)):
             self.assertEqual(mask & ~0x3FF, 0, "GBA keys are 10 bits")
 
+    def test_long_gba_soaks_press_the_chord_that_wakes_a_sleeping_game(self):
+        """Random play enters Field menu > Sleep (BIOS Stop, woken only by Select+L+R); without the chord a soak is a white screen."""
+        chord = gba_scripts.KEY["SELECT"] | gba_scripts.KEY["L"] | gba_scripts.KEY["R"]
+        plain = parse(gba_scripts.lcg_script(5, 12000))
+        self.assertNotIn(chord, [m for _, m in plain])  # the chord is not something random play finds (the old soaks fell asleep for good)
+        woken = parse(gba_scripts.lcg_script(5, 12000, wake=1200))
+        self.assertEqual([f for f, m in woken if m == chord], [1, 1201, 2401, 3601, 4801, 6001, 7201, 8401, 9601, 10801])
+        self.assertEqual([m for _, m in woken if m != chord], [m for f, m in plain if f not in range(1, 12000, 1200)])
+        with tempfile.TemporaryDirectory() as d:
+            old = sys.argv
+            sys.argv = ["gba_scripts.py", d]
+            try:
+                gba_scripts.main()
+            finally:
+                sys.argv = old
+            for name in ("soak-300k.txt", "soak-strong.txt"):
+                lines = parse(open(os.path.join(d, name)).read())
+                self.assertGreaterEqual(lines[-1][0], 329000)
+                self.assertGreater(sum(m == chord for _, m in lines), 260)
+
     def test_sfc_save_script_opens_the_menu_walks_to_save_and_picks_slot_one(self):
         with tempfile.TemporaryDirectory() as d:
             old = sys.argv
