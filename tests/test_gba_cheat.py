@@ -352,3 +352,47 @@ def test_field_position_and_map_are_read_from_the_game():
     s.mem.update({gc.FIELD_MAP + i: i for i in range(16)})
     assert gc.field_pos(s) == (624, 832)
     assert gc.field_map(s) == bytes(range(16))
+
+
+def test_party_is_four_character_ids_after_the_roster_and_validated():
+    mem = make_slot()
+    c = gc.Cheats(mem)
+    gc.apply(c, "party claus cress".split())
+    assert mem.read(gc.IWRAM + 0xF80, 8) == bytes([4, 0, 1, 0, 0, 0, 0, 0])  # Klarth is record 3, id 4; Cress id 1; the rest empty
+    assert c.party_ids == [3, 0]
+    assert "party claus cress" in c.report()
+    gc.apply(c, "party 0 1 2 3".split())
+    assert c.party_ids == [0, 1, 2, 3]
+    for bad in (["party", "cress", "cress"], ["party", "cress", "mint", "arche", "claus", "chester"]):
+        with pytest.raises(ValueError, match="one to four"):
+            gc.apply(c, bad)
+    assert c.party_ids == [0, 1, 2, 3]  # a refused cheat changes nothing
+
+
+def test_boot_taps_continue_after_the_title_and_the_slot_one_entry_below():
+    assert gc.boot_events()[0] == (300, "A")
+    assert (9150, "DOWN") not in gc.boot_events(1) and (9150, "DOWN") in gc.boot_events(2)  # Data 2 is one entry below Data 1
+    assert gc.boot_events(1)[-4:] == [(9100, "A"), (9200, "A"), (9300, "UP"), (9320, "A")]  # Continue, the slot, Yes (the question starts on No)
+
+
+def test_language_is_a_live_ewram_byte_and_is_refused_in_a_save_file():
+    class Ram:  # what a session's work RAM does for the one byte
+        def __init__(self):
+            self.mem = {gc.LANGUAGE: 1}
+
+        def read(self, addr, n):
+            return bytes([self.mem[addr]])
+
+        def write(self, addr, data):
+            self.mem[addr] = data[0]
+
+    c = gc.Cheats(Ram())
+    assert c.language == 0
+    gc.apply(c, "language francais".split())
+    assert c.mem.mem[gc.LANGUAGE] == 3 and c.language == 2  # the game counts 1 = English
+    gc.apply(c, "language 4".split())
+    assert c.mem.mem[gc.LANGUAGE] == 5
+    with pytest.raises(ValueError, match="language 0..4"):
+        gc.apply(c, "language 5".split())
+    with pytest.raises(ValueError, match="not in the saved"):
+        gc.Cheats(make_slot()).language = 1  # a save file does not hold it
