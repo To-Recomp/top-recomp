@@ -204,3 +204,30 @@ The regression test is fixed hashes of synthetic work (`ps1rt_test_fp_golden`: e
 Nothing differed, so nothing was fixed in this part. The 4 000-frame logs are the whole run (frame 4 000 is the last line); the 21 000-frame runs are the replays.
 
 **Generated code against `--interpret`, after the performance work (`tools/psp_equal.py`, same press files, 21 000 frames each): FVE and NDX v1.2: 0 picture hashes differ, `.wav` byte-identical (61.8 MB each).** Both routes contain the opening battle against Dhaos. These are 21 000 frames, not the 151 530 and 184 627 of the earlier route, which was not kept as a file.
+
+## Final pass, part 2: Windows soaks of the real prepare-flow player, the pacing spin, LTO and `-march`
+
+Machine: Windows 11, i7-6700K (4 cores, 8 threads), `ssh win`, the console desktop through `tools/win_console.ps1`, active power plan "Atlas" (an aggressive custom plan). Players built by the real flow (release layout, embeddable Python, `top prepare --bootstrap-toolchain`, llvm-mingw; the flag `-O3 -ffp-contract=off` is on the compile line of a game source, read with `ninja -t commands`). 21 000 frames (PS1 22 000) in a window with the real sound device, `tools/psp_soak.ps1` with the press files. **The machine is shared with other jobs (a build of another project ran on it part of the time): every number here is a single machine state, not a guarantee.**
+
+| Run (3 each) | frames per second | underruns (silence) | game-thread frames over 16.7 ms (longest) | CPU of one core | CPU clock samples under 2 GHz |
+| --- | --- | --- | --- | --- | --- |
+| FVE | 59.89, 59.90, 59.90 (median 59.90) | 0, 1 (23 ms), 0 | 93, 153, 150 (median 150; 41 to 52 ms) | 31, 64, 63 % | 149, 40, 27 of ~170 |
+| NDX v1.2 | 59.89 ×3 | 2 (46 ms), 1 (36 ms), 1 (25 ms) (median 1) | 260, 299, 266 (median 266; 58 to 74 ms) | 59, 60, 59 % | 30, 25, 35 |
+| PS1 retail | 60.00 ×3 | not reported by `top_ps1` | not reported | 31, 31, 40 % | 28, 28, 33 |
+
+All real time; no silence beyond the start; 0.7 % (FVE) and 1.3 % (NDX) of the frames take longer than a video frame, the sound queue absorbs them.
+
+**Pacing spin (ps2recomp PR 63).** The spin-wait of PR 61 kept a core busy for the whole wait. One FVE run each:
+
+| Pacing | CPU of one core | frames over 16.7 ms | underruns | clock under 2 GHz |
+| --- | --- | --- | --- | --- |
+| spin the whole wait (before) | 121 % | 2 | 0 | 1 of 173 |
+| last 1.5 ms (new default, `PSPRT_SPIN_US`) | 61 % | 95 | 0 | 28 of 171 |
+| last 4 ms | 60 % | 36 | 1 | 13 of 172 |
+| no spin (`PSPRT_SPIN_WAIT=0`) | 64 % | 206 | 0 | 55 of 171 (median 2.9 GHz) |
+
+So the old spin cost a second core and bought 0 instead of 95 to 150 slow frames; both are real time, so the default is bounded (the owner's request) and `PSPRT_SPIN_US=50000` restores the old behaviour.
+
+**CPU clock and power plans (FVE, 21 000 frames, one run each).** Balanced: 59.90 fps, 1 underrun (9 ms), 92 slow frames (bounded) / 0 underruns, 2 slow frames and 121 % CPU (full spin). **Power saver: the clock stays at 800 to 1 000 MHz whatever the spin: 50.6 fps (bounded) and 51.3 fps (full), 227 and 209 underruns, 63 s and 58 s of silence in 415 s, 16 000 slow frames. Not real time**: on this 2015 CPU a laptop on its power-saver plan, or any machine pinned to a fifth of its clock, cannot run the game. A newer or low-power CPU at its normal clock was not tried.
+
+**LTO and `-march=x86-64-v2` (FVE, llvm-mingw, game code and engine, `-j4`).** Neither is used: speed gain under 10 % and the shared machine could not time the builds reliably (109 s base, 149 s v2, 164 s ThinLTO, 110 s both). Headless 21 000 frames: base 81.8 s; v2 126.3 s and ThinLTO 95.9 s (measured while another job ran, so not a speed-up; no variant was faster than the base in any run). Picture hashes and `.wav` of all measured variants equal the base's. The generated code is big and branchy, and v2 only adds SSE4.2/POPCNT. Defaults kept; `-march=native` was not tried (never).
