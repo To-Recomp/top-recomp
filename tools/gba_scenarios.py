@@ -33,9 +33,10 @@ STRONG = [
 WEAK = ["heal", "world 720 2448"]  # the party as the journey left it: level 1
 
 MODE = gc.MODE
-BATTLE_HP = 0x020221D4  # u16: HP of the first party member in the battle (the battle copies the record when it starts); its TP is at 0x020221E4
+BATTLE_HP = 0x020221D4  # u16: HP of the first party member (Cress) in the battle (the battle copies the record when it starts); his TP is at 0x020221D8
+# (copy at 0x020230C4); the second member's block follows 12 bytes later: HP 0x020221E0, TP 0x020221E4 (copy 0x0202334C)
 BATTLE_HP_COPIES = (0x020221D4, 0x020230B8)  # the game keeps two copies of the first member's HP: poke both
-BATTLE_TP = (0x020221E4, 0x0202334C)  # u16: TP of the first and second party member in the battle
+BATTLE_TP = (0x020221E4, 0x0202334C)  # u16: the two copies of the SECOND party member's TP (Chester) in the battle, not Cress's (0x020221D8, 0x020230C4)
 PRESS, GAP = 6, 40
 
 
@@ -48,6 +49,7 @@ def mode(s):
 
 
 def battle_tp(s):
+    """Chester's TP (both copies summed): in `boss` he is the one who casts, on his own in semi-auto; direction + A is not a cast (B and direction + B are)."""
     return sum(int.from_bytes(s.peek(a, 2), "little") for a in BATTLE_TP)
 
 

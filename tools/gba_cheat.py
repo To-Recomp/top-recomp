@@ -16,7 +16,7 @@ A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same word
     exp WHO N                    experience still needed for the next level (1 = the next won battle levels WHO up)
     tech WHO ID...               the techniques WHO knows (ids as the Skill menu lists them: Cress 1 Demon Fang, 2 Swallow Dance, 3 Lightning Tiger
                                  Blade, 4 Sword Rain, 5 Tiger Blade; Chester 0x25 Hell Pyre, 0x26 Ice Fang, 0x27 Thunder Blitz); `tech WHO 0` clears
-    skill WHO ID...              the techniques on the four D-pad slots of the Skill screen (cast with direction + A in battle); ids as `tech`,
+    skill WHO ID...              the techniques on the four D-pad slots of the Skill screen (cast with B and direction + B in battle: A is the plain attack); ids as `tech`,
                                  `skill WHO 0` empties them
     stats WHO N                  the twelve battle-stat words (character +0x20..+0x3A: 68 at level 40 for Cress) set to N; which one is attack, defence,
                                  ... is not decoded, but N = 500 turns 10-damage hits on a late boss into 400-damage hits
@@ -186,7 +186,7 @@ class Char:
 
     @property
     def techs(self) -> list[int]:
-        """Ids of the techniques learned (the Skill menu lists them; assign one to a D-pad direction there and cast it in battle with direction + A)."""
+        """Ids of the techniques learned (the Skill menu lists them; assign one to a D-pad direction there and cast it in battle with direction + B)."""
         ids = []
         for b in self.mem.read(self.base + TECH_LIST, 16):
             if not b:
