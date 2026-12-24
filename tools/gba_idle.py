@@ -5,10 +5,11 @@ MIN_COLOURS (default 2), or when DIR holds none."""
 import os
 import sys
 
-from PIL import Image
 
 
 def colours(path):
+    from PIL import Image  # Pillow: only the soak acceptance run needs it
+
     with Image.open(path) as im:
         return len(im.convert("RGB").getcolors(im.width * im.height))
 

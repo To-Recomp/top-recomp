@@ -4,12 +4,17 @@ import sys
 import tempfile
 import unittest
 
-from PIL import Image
-
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import gba_idle  # noqa: E402
 
 
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+
+@unittest.skipUnless(Image, "needs Pillow")
 class IdleTests(unittest.TestCase):
     def test_flat_picture_is_idle_and_content_is_not(self):
         with tempfile.TemporaryDirectory() as d:
