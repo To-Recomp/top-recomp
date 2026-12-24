@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Soak run of a windowed PSP player on this machine: scripted input, optional screenshots and process stalls, then the player's own sound counters.
 
-    psp_soak.py PLAYER --frames N [--mash FIRST:LAST:STEP:BUTTON[:HOLD]]... [--stall AT_S:FOR_S]... [--shots EVERY_S:DIR]
+    psp_soak.py PLAYER --frames N [--mash FIRST:LAST:STEP:BUTTON[:HOLD]]... [--press-file FILE]... [--stall AT_S:FOR_S]... [--shots EVERY_S:DIR]
                 [--sink NAME] [--max-underruns N] [--json] [-- player arguments (--disc ... --ms-root ...)]
 
 Starts PLAYER in a real X11 window (`--window --frames N`; WAYLAND_DISPLAY unset), with sound going to a PipeWire null sink created for the run
@@ -68,6 +68,28 @@ def mash_args(spec: str) -> list[str]:
     args: list[str] = []
     for f in range(first, last + 1, step):
         args += ["--press", f"{f}:{p[3]}:{hold}"]
+    return args
+
+
+BUTTONS = {"select", "start", "up", "right", "down", "left", "l", "r", "triangle", "circle", "cross", "square"}
+
+
+def press_file_args(path: str | Path) -> list[str]:
+    """The `--press` arguments of a press file: one `FRAME:BUTTONS:HOLD` per line (BUTTONS joined with `+`), blank lines ignored, frames never going back
+    (tools/psp-soak-fve.press and psp-soak-ndx.press are the routes of the soak runs: input only, nothing derived from a game)."""
+    args: list[str] = []
+    last = -1
+    for n, line in enumerate(Path(path).read_text().splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        p = line.split(":")
+        if len(p) != 3 or not p[0].isdigit() or not p[2].isdigit() or int(p[2]) <= 0 or not p[1] or not set(p[1].split("+")) <= BUTTONS:
+            raise ValueError(f"{path}:{n}: bad press {line!r}")
+        if int(p[0]) < last:
+            raise ValueError(f"{path}:{n}: frame {p[0]} is before frame {last}")
+        last = int(p[0])
+        args += ["--press", line]
     return args
 
 
@@ -156,6 +178,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("player")
     ap.add_argument("--frames", type=int, required=True)
     ap.add_argument("--mash", action="append", default=[])
+    ap.add_argument("--press-file", action="append", default=[])
     ap.add_argument("--stall", action="append", default=[])
     ap.add_argument("--shots")
     ap.add_argument("--sink", default="top_psp_soak")
@@ -166,6 +189,8 @@ def main(argv: list[str]) -> int:
     if a.shots:
         every, folder = a.shots.split(":", 1)
         shots = (float(every), Path(folder))
+    for f in a.press_file:
+        player_args += press_file_args(f)
     res = run(a.player, player_args, a.frames, a.mash, stall_plan(a.stall), shots, a.sink, f"psp-soak-{os.getpid()}")
     print(json.dumps(res, indent=None if a.json else 2))
     if a.max_underruns is not None and res.get("underruns", 1 << 30) > a.max_underruns:
