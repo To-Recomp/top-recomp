@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """A reference run of the GBA release on an independent emulator: any libretro core of mGBA, driven by the same input scripts as `top-gba --script`.
-It writes the picture every N frames (PNG) and the sound (WAV, 32 768 Hz stereo like `top-gba --wav`), and compares them with the player's.
+It writes the picture every N frames (PNG) and the sound (WAV, at the rate the core reports: 65 536 Hz stereo for the mGBA libretro core, `top-gba --wav` writes 32 768 Hz), and compares them with the player's.
 
     gba_reference.py run CORE ROM SCRIPT --frames N [--dump-every K] [--dump-dir DIR] [--wav FILE] [--save FILE]
     gba_reference.py compare DIR_A DIR_B                       picture difference of the frame_NNNNNN.png files two directories share
-    gba_reference.py audio A.wav B.wav [--seconds S]           level, spectrum and best-lag correlation of two recordings
+    gba_reference.py audio A.wav B.wav [--start S --seconds D --start-b S --max-lag S --rate HZ]
+                                                               two recordings at one rate: lag and its drift, levels, octave bands, spectrum, note onsets
 
 CORE is `mgba_libretro.so` (RetroArch, or RetroDECK's `components/retroarch/rd_extras/cores`); nothing is installed or written next to the ROM.
 `--save FILE` loads and stores the cartridge save through the core (the player's `.sav` is the same 8 KiB EEPROM image). The two emulators do not start
@@ -233,6 +234,7 @@ def compare(a) -> None:
 
 
 def read_wav(path):
+    """(mono float samples in -1..1, sample rate): the mean of the channels."""
     import numpy as np
 
     with wave.open(path) as w:
@@ -240,29 +242,135 @@ def read_wav(path):
         return np.frombuffer(raw, "<i2").reshape(-1, w.getnchannels()).astype(float).mean(axis=1) / 32768, w.getframerate()
 
 
+def resample(x, rate_in, rate_out):
+    """Fourier resampling (drops what is above the lower Nyquist frequency, no aliasing); the length changes by rate_out / rate_in."""
+    import numpy as np
+
+    if rate_in == rate_out:
+        return x
+    n = int(round(len(x) * rate_out / rate_in))
+    spec = np.fft.rfft(x)
+    out = np.zeros(n // 2 + 1, complex)
+    k = min(len(spec), len(out))
+    out[:k] = spec[:k]
+    return np.fft.irfft(out, n) * (n / len(x))
+
+
+BANDS = ((31, 62), (62, 125), (125, 250), (250, 500), (500, 1000), (1000, 2000), (2000, 4000), (4000, 8000), (8000, 16000))  # octaves, Hz
+
+
+def band_levels(x, rate):
+    """Level of each octave band in dB relative to full scale, from the mean power spectrum of 4096-sample Hann slices."""
+    import numpy as np
+
+    n = 4096
+    win = np.hanning(n)
+    slices = [x[i : i + n] * win for i in range(0, len(x) - n, n // 2)]
+    power = np.mean([abs(np.fft.rfft(v)) ** 2 for v in slices], axis=0) / (win**2).sum() / n * 4
+    freq = np.fft.rfftfreq(n, 1 / rate)
+    return [10 * np.log10(power[(freq >= lo) & (freq < hi)].sum() + 1e-18) for lo, hi in BANDS]
+
+
+def onsets(x, rate, hop_ms=10):
+    """Times (s) of note onsets: peaks of the positive change of the log energy of 23 ms slices every `hop_ms`, above the median plus 3 deviations."""
+    import numpy as np
+
+    hop = int(rate * hop_ms / 1000)
+    n = int(rate * 0.023)
+    e = np.array([np.log10((x[i : i + n] ** 2).mean() + 1e-10) for i in range(0, len(x) - n, hop)])
+    d = np.maximum(np.diff(e, prepend=e[0]), 0)
+    thr = np.median(d) + 3 * d.std()
+    keep = [i for i in range(1, len(d) - 1) if d[i] > thr and d[i] >= d[i - 1] and d[i] > d[i + 1]]
+    out, last = [], -1.0
+    for i in keep:
+        t = i * hop / rate
+        if t - last > 0.06:  # one onset per 60 ms
+            out.append(t)
+            last = t
+    return out
+
+
+def best_lag(x, y, rate, max_s):
+    """Lag (s) of y behind x that maximises their cross-correlation (+: y is later), searched within +-max_s, and the normalised peak."""
+    import numpy as np
+
+    m = len(x)
+    c = np.fft.irfft(np.fft.rfft(x, 2 * m) * np.conj(np.fft.rfft(y[:m], 2 * m)))
+    k = int(max_s * rate)
+    c = np.concatenate([c[-k:], c[: k + 1]])
+    i = int(np.argmax(c))
+    return (k - i) / rate, float(c[i] / (np.linalg.norm(x) * np.linalg.norm(y[:m]) + 1e-12))
+
+
+def audio_report(x, y, rate, max_lag=5.0, block_s=10.0):
+    """Compare two mono recordings at one rate: levels, octave bands, slice-wise spectrum correlation, the lag of y behind x, how it drifts block
+    by block, and how many note onsets of one have a partner in the other within 30 ms after the global lag. Returns the numbers as a dict."""
+    import numpy as np
+
+    out = {}
+    lag, peak = best_lag(x, y, rate, max_lag)
+    out["lag_ms"], out["lag_corr"] = lag * 1000, peak
+    k = int(round(lag * rate))
+    xa, ya = (x[: len(x) - k], y[k:]) if k >= 0 else (x[-k:], y[: len(y) + k])
+    n = min(len(xa), len(ya))
+    xa, ya = xa[:n], ya[:n]
+    rms = lambda v: float(np.sqrt((v**2).mean()) + 1e-12)  # noqa: E731
+    out["rms_db"] = (20 * np.log10(rms(xa)), 20 * np.log10(rms(ya)))
+    out["peak"] = (float(abs(xa).max()), float(abs(ya).max()))
+    blk = int(block_s * rate)
+    diffs, lags = [], []
+    for i in range(0, n - blk + 1, blk):
+        a, b = xa[i : i + blk], ya[i : i + blk]
+        if rms(a) > 1e-4 and rms(b) > 1e-4:
+            diffs.append(20 * np.log10(rms(a) / rms(b)))
+            lags.append(best_lag(a, b, rate, 0.5)[0] * 1000)
+    out["block_level_diff_db"] = diffs
+    out["block_lag_ms"] = lags
+    bx, by = band_levels(xa, rate), band_levels(ya, rate)
+    out["bands"] = [(lo, hi, float(u), float(v)) for (lo, hi), u, v in zip(BANDS, bx, by)]
+    seg = rate // 2
+    cors = []
+    for i in range(0, n - seg, seg):
+        sx = abs(np.fft.rfft(xa[i : i + seg] * np.hanning(seg)))
+        sy = abs(np.fft.rfft(ya[i : i + seg] * np.hanning(seg)))
+        if sx.std() > 1e-6 and sy.std() > 1e-6:
+            cors.append(float(np.corrcoef(sx[: seg // 4], sy[: seg // 4])[0, 1]))
+    out["spectrum_corr"] = cors
+    ox, oy = np.array(onsets(xa, rate)), np.array(onsets(ya, rate))
+    out["onsets"] = (len(ox), len(oy))
+    if len(ox) and len(oy):
+        d = np.array([abs(oy - t).min() for t in ox])
+        e = np.array([abs(ox - t).min() for t in oy])
+        out["onset_match"] = (float((d <= 0.03).mean()), float((e <= 0.03).mean()))
+        out["onset_dt_ms"] = (float(np.median(d) * 1000), float(np.percentile(d, 90) * 1000))
+    return out
+
+
 def audio(a) -> None:
     import numpy as np
 
     x, ra = read_wav(a.a)
     y, rb = read_wav(a.b)
-    n = int(a.seconds * ra) if a.seconds else min(len(x), len(y))
-    x, y = x[:n], y[:n]
-    rms = lambda v: float(np.sqrt((v**2).mean()) + 1e-12)  # noqa: E731
-    print(f"rate {ra}/{rb}, {len(x) / ra:.1f} s / {len(y) / rb:.1f} s; RMS {20 * np.log10(rms(x)):.1f} / {20 * np.log10(rms(y)):.1f} dBFS; peak {abs(x).max():.2f} / {abs(y).max():.2f}")
-    seg = ra // 2  # half-second slices: magnitude spectra correlation (phase and exact start do not matter), and the best lag of the waveform within +-1 s
-    cors = []
-    for i in range(0, min(len(x), len(y)) - seg, seg):
-        sx = abs(np.fft.rfft(x[i : i + seg] * np.hanning(seg)))
-        sy = abs(np.fft.rfft(y[i : i + seg] * np.hanning(seg)))
-        if sx.std() > 1e-6 and sy.std() > 1e-6:
-            cors.append(float(np.corrcoef(sx[: seg // 4], sy[: seg // 4])[0, 1]))
-    if cors:
-        print(f"spectrum correlation per 0.5 s slice: median {np.median(cors):.3f}, min {min(cors):.3f}, 10th percentile {np.percentile(cors, 10):.3f} ({len(cors)} slices)")
-    m = min(len(x), len(y), ra * 20)
-    c = np.fft.irfft(np.fft.rfft(x[:m], 2 * m) * np.conj(np.fft.rfft(y[:m], 2 * m)))
-    lag = int(np.argmax(np.concatenate([c[-ra:], c[: ra + 1]]))) - ra
-    peak = float(c.max() / (np.linalg.norm(x[:m]) * np.linalg.norm(y[:m]) + 1e-12))
-    print(f"best lag of the first {m / ra:.0f} s: {lag / ra * 1000:.1f} ms, normalised correlation {peak:.3f}")
+    rate = a.rate or min(ra, rb)
+    # the slice [start, start + seconds) of each file, in its own seconds (B may start later than A: --start-b)
+    sa, sb = a.start, a.start if a.start_b is None else a.start_b
+    ln = a.seconds
+    x = x[int(sa * ra) : int((sa + ln) * ra) if ln else None]
+    y = y[int(sb * rb) : int((sb + ln + a.max_lag) * rb) if ln else None]
+    x, y = resample(x, ra, rate), resample(y, rb, rate)
+    r = audio_report(x, y, rate, a.max_lag)
+    print(f"common rate {rate} Hz (A {ra} Hz, B {rb} Hz), {len(x) / rate:.1f} s of A against B from {sb:.1f} s")
+    print(f"best lag of B behind A: {r['lag_ms']:.1f} ms (normalised correlation {r['lag_corr']:.3f}); per {10:.0f} s block, the lag within +-0.5 s: "
+          + ", ".join(f"{v:.0f}" for v in r["block_lag_ms"]) + " ms")
+    print(f"RMS {r['rms_db'][0]:.1f} / {r['rms_db'][1]:.1f} dBFS, peak {r['peak'][0]:.2f} / {r['peak'][1]:.2f}; per block A minus B: "
+          + ", ".join(f"{v:+.1f}" for v in r["block_level_diff_db"]) + " dB")
+    print("octave band level A / B (dB re full scale): " + ", ".join(f"{lo}-{hi} Hz {u:.0f}/{v:.0f}" for lo, hi, u, v in r["bands"]))
+    c = r["spectrum_corr"]
+    if c:
+        print(f"spectrum correlation per 0.5 s slice: median {np.median(c):.3f}, 10th percentile {np.percentile(c, 10):.3f}, min {min(c):.3f} ({len(c)} slices)")
+    if "onset_match" in r:
+        print(f"note onsets A / B: {r['onsets'][0]} / {r['onsets'][1]}; with a partner within 30 ms: {100 * r['onset_match'][0]:.0f} % of A, {100 * r['onset_match'][1]:.0f} % of B; "
+              f"distance to the nearest onset of the other: median {r['onset_dt_ms'][0]:.0f} ms, 90th percentile {r['onset_dt_ms'][1]:.0f} ms")
 
 
 def main(argv=None) -> None:
@@ -283,7 +391,11 @@ def main(argv=None) -> None:
     p = sub.add_parser("audio")
     p.add_argument("a")
     p.add_argument("b")
-    p.add_argument("--seconds", type=float)
+    p.add_argument("--seconds", type=float, help="length of the slice of A compared (default: all)")
+    p.add_argument("--start", type=float, default=0.0, help="start of the slice in A, seconds (frame / 59.7275)")
+    p.add_argument("--start-b", type=float, help="start of the search in B (default --start): B may be ahead or behind by a few seconds")
+    p.add_argument("--max-lag", type=float, default=5.0, help="largest lag of B behind A looked for, seconds")
+    p.add_argument("--rate", type=int, help="common sample rate (default: the lower of the two)")
     a = ap.parse_args(argv)
     {"run": run, "compare": compare, "audio": audio}[a.cmd](a)
 

@@ -5,16 +5,17 @@
 # usage: tools/gba_verify.sh PLAYER ROM WORK_DIR [scenarios [NAME] | soaks]
 #   scenarios  only the recorded play scenarios (tools/gba_scenarios.py) and their --verify rows, only NAME when given
 #   soaks      only the two 330 000 frame soaks: random buttons from a new game, and random buttons from Continue on the strong party's save
-#              (lifted against --interp: frame hash, audio hash and the final save file must be equal; the pictures dumped every 30 000 frames must not be a flat colour),
+#              (lifted against --interp: frame hash, audio hash and the final save file must be equal; no two pictures in a row of those dumped every 30 000 frames may be one flat colour),
 #              then --verify on the first 60 000 frames of each. A random new-game soak never saves, its two save columns stay empty.
 #   PLAYER    `top-gba` built with the ROM lifted (see `top prepare`)
 #   ROM       the EU dump (AN8P)
 #   WORK_DIR  scratch directory (scripts, a scratch save, the table), never next to the ROM
 #   GBA_BASE_SAVE=FILE (environment) replaces the save the journey script makes: for the Japanese and USA dumps, with a world-map save made by playing them
-#             (`soaks` then runs on that ROM; the other rows are the EU dump's recorded scripts and mean nothing there)
+#             (`soaks` then runs on that ROM; the other rows are the EU dump's recorded scripts and mean nothing there). The strong-party soak then
+#             continues from that save as it is (the party edit is the EU layout). GBA_SOAK_STRONG=soak-strong-jp.txt: the Japanese dump's Continue.
 # Prints one line per script: frames, hashes, lifted share of CPU cycles and fps of both runs; exits 1 on any mismatch.
 set -uo pipefail
-[ $# -eq 3 ] || [ "${4:-}" = scenarios ] || [ "${4:-}" = soaks ] || { sed -n '2,15p' "$0" | cut -c3-; exit 2; }
+[ $# -eq 3 ] || [ "${4:-}" = scenarios ] || [ "${4:-}" = soaks ] || { sed -n '2,17p' "$0" | cut -c3-; exit 2; }
 BIN=$1 ROM=$2 W=$3 ONLY=${4:-all} NAME=${5:-}
 want() { [ -z "$NAME" ] || [ "$NAME" = "$1" ]; }
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -78,12 +79,12 @@ fi
 if [ "$ONLY" = soaks ]; then
 soak() { # name frames script [save-scenario]: both players start from copies of the same save, the saves are compared at the end
     local name=$1 frames=$2 script=$3 sc=${4:-} hl hi sl si verdict=ok lo io
-    if [ -n "$sc" ]; then python3 "$HERE/gba_scenarios.py" save "$sc" "$SAVE" "$W/soak-$name.sav"; else rm -f "$W/soak-$name.sav"; fi
+    if [ "$sc" = base ]; then cp "$SAVE" "$W/soak-$name.sav"; elif [ -n "$sc" ]; then python3 "$HERE/gba_scenarios.py" save "$sc" "$SAVE" "$W/soak-$name.sav"; else rm -f "$W/soak-$name.sav"; fi
     [ -f "$W/soak-$name.sav" ] && { cp "$W/soak-$name.sav" "$W/soak-$name-l.sav"; cp "$W/soak-$name.sav" "$W/soak-$name-i.sav"; } || rm -f "$W/soak-$name-l.sav" "$W/soak-$name-i.sav"
     rm -rf "$W/soak-$name-frames"
     lo=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$W/scripts/$script" --save "$W/soak-$name-l.sav" --dump-every 30000 --dump-dir "$W/soak-$name-frames" --stats 2>&1)
     io=$(nice -n 19 "$BIN" "$ROM" --interp --headless --frames "$frames" --script "$W/scripts/$script" --save "$W/soak-$name-i.sav" --stats 2>&1)
-    # the soak must be played, not asleep: no dumped picture may be one flat colour (gba_idle.py)
+    # the soak must be played, not asleep: no two dumped pictures in a row may be one flat colour (gba_idle.py)
     python3 "$HERE/gba_idle.py" "$W/soak-$name-frames" > "$W/soak-$name-idle.txt" || { verdict=IDLE; bad=1; }
     hl=$(echo "$lo" | hash_of) hi=$(echo "$io" | hash_of)
     sl=$([ -f "$W/soak-$name-l.sav" ] && sha256sum < "$W/soak-$name-l.sav") si=$([ -f "$W/soak-$name-i.sav" ] && sha256sum < "$W/soak-$name-i.sav")
@@ -91,9 +92,10 @@ soak() { # name frames script [save-scenario]: both players start from copies of
     printf '%-14s %6s frames  fb/audio %s  save %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s  (%s)\n' "$name" "$frames" "$hl" "${sl:0:12}" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict" "$(tail -1 "$W/soak-$name-idle.txt")"
 }
 soak random-300k 330000 soak-300k.txt
-soak strong-300k 330000 soak-strong.txt boss
+# the strong party's edit is the EU dump's RAM layout: another region's soak continues from its own save as it is
+soak strong-300k 330000 "${GBA_SOAK_STRONG:-soak-strong.txt}" $([ -n "${GBA_BASE_SAVE:-}" ] && echo base || echo boss)
 # --verify on both soak scripts: the first 60 000 frames, every 4001st recompiled block replayed on the interpreter
-for spec in "random-300k soak-300k.txt" "strong-300k soak-strong.txt"; do
+for spec in "random-300k soak-300k.txt" "strong-300k ${GBA_SOAK_STRONG:-soak-strong.txt}"; do
     read -r name script <<< "$spec"
     vargs=()
     [ -f "$W/soak-$name.sav" ] && { cp "$W/soak-$name.sav" "$W/soak-$name-v.sav"; vargs=(--save "$W/soak-$name-v.sav"); }

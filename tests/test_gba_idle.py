@@ -24,8 +24,11 @@ class IdleTests(unittest.TestCase):
             busy.save(os.path.join(d, "frame_002.png"))
             counts, idle = gba_idle.check(d)
             self.assertEqual(counts, [("frame_001.png", 1), ("frame_002.png", 2)])
-            self.assertEqual(idle, ["frame_001.png"])
+            self.assertEqual(idle, [])  # one flat picture: a fade between maps
             self.assertEqual(gba_idle.check(d, 3)[1], ["frame_001.png", "frame_002.png"])
+            Image.new("RGB", (240, 160), "white").save(os.path.join(d, "frame_003.png"))
+            Image.new("RGB", (240, 160), "white").save(os.path.join(d, "frame_004.png"))
+            self.assertEqual(gba_idle.check(d)[1], ["frame_003.png", "frame_004.png"])  # two in a row: asleep
 
 
 if __name__ == "__main__":

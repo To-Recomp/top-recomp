@@ -102,6 +102,11 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(ev[9000], 8)  # Start on the title screen
         self.assertEqual([ev[f] for f in (9100, 9200, 9300, 9320)], [1, 1, 0x40, 1])  # Continue, Data 1, Yes
 
+    def test_gba_japanese_continue_waits_for_the_slow_title(self):
+        ev = dict(parse(gba_scripts.taps(gba_scripts.continue_jp_events())))
+        self.assertEqual(ev[9000], 8)
+        self.assertEqual([ev[f] for f in (9504, 10008, 10312, 10560, 10600)], [1, 1, 1, 0x40, 1])  # end of the animation, Continue, Data 1, Yes
+
 
 class CoverTests(unittest.TestCase):
     def merge(self, *texts):

@@ -9,7 +9,10 @@
 #           keyboard (SendInput scan codes) moving a menu cursor, resize, F11, close = exit 0, no panic
 #   audio   the same script headless and in the window (--window --script --wav): identical sample streams; the audio
 #           device the player opened is read from its log
-#   save    a scripted window run saves, a second window run continues from the file (needs the "may save" poke on SFC)
+#   save    a scripted window run saves, a second window run continues from the file (needs the "may save" poke on SFC); then the loaded game runs
+#           30 s in real time: frame rate against the wall clock, CPU use, audio underruns
+#           -BaseSave FILE: Continue from a save made by playing (GBA Japan and USA dumps: tools/gba-journey-jp.txt, -us.txt; the scripted save run is the EU dump's)
+#           instead of the scripted save run, -ContinueScript NAME (default continue; continue-jp for the Japanese dump), -ContinueFrames N (default 10500; 11000 Japan)
 # ps1 and psp (SDL windows of top_ps1 / top_psp, -Rom is the disc image) get the checks that make sense without scripts:
 #   window, picture, real-time frame rate (a window run of 1200 frames on PSP, the interactive run on PS1), keyboard
 #   changing the picture, F11, close = exit 0
@@ -19,7 +22,10 @@ param(
     [Parameter(Mandatory)][string]$Player,
     [Parameter(Mandatory)][string]$Rom,
     [Parameter(Mandatory)][string]$WorkDir,
-    [string[]]$Only = @("window", "audio", "save")
+    [string[]]$Only = @("window", "audio", "save"),
+    [string]$BaseSave = "",
+    [string]$ContinueScript = "continue",
+    [int]$ContinueFrames = 0
 )
 $ErrorActionPreference = "Stop"
 $Only = @($Only | % { $_ -split "," })   # -File passes "window,audio" as one string
@@ -290,20 +296,24 @@ if ($Only -contains "audio") {
 if ($Only -contains "save") {
     "--- save"
     $sav = "$WorkDir\save$($cfg.ext)"; Remove-Item $sav -ea 0
-    if ($System -eq "sfc") { $saveArgs = @("--poke", "14990:137e:1"); $nsave = 15600 } else { $saveArgs = @(); $nsave = 35100 }
-    $p = Start-Player (@("--window", "--script", "`"$scripts\save.txt`"", "--frames", $nsave, "--speed", "0", "--save", "`"$sav`"") + $saveArgs) "$WorkDir\save-window.log"
-    $p.WaitForExit(600000) | Out-Null
-    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-    Check "the scripted save run exits 0" ($p.ExitCode -eq 0) "exit code $($p.ExitCode)"
+    if ($BaseSave) { Copy-Item $BaseSave $sav }
+    else {
+        if ($System -eq "sfc") { $saveArgs = @("--poke", "14990:137e:1"); $nsave = 15600 } else { $saveArgs = @(); $nsave = 35100 }
+        $p = Start-Player (@("--window", "--script", "`"$scripts\save.txt`"", "--frames", $nsave, "--speed", "0", "--save", "`"$sav`"") + $saveArgs) "$WorkDir\save-window.log"
+        $p.WaitForExit(600000) | Out-Null
+        if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+        Check "the scripted save run exits 0" ($p.ExitCode -eq 0) "exit code $($p.ExitCode)"
+    }
     $f = Get-Item $sav -ea 0
     Check "the save file is written ($($cfg.ext), 8 KiB)" ($f -and $f.Length -eq 8192) $(if ($f) { "$($f.Length) bytes" } else { "missing" })
     $before = Sha $sav
-    $ncont = @{ sfc = 2000; gba = 10500 }[$System]
+    $ncont = if ($ContinueFrames) { $ContinueFrames } else { @{ sfc = 2000; gba = 10500 }[$System] }
     # real time: the Continue screen is on the display when the player reaches frame $ncont; a headless dump of that frame is the reference
     $ref = "$WorkDir\continue-ref"; Remove-Item $ref -Recurse -Force -ea 0
-    Headless @("--frames", $ncont, "--script", "$scripts\continue.txt", "--save", "`"$sav`"", "--dump-dir", "`"$ref`"", "--dump-every", $ncont) "$WorkDir\continue-ref.wav" | Out-Null
+    $hc = Headless @("--frames", $ncont, "--script", "$scripts\$ContinueScript.txt", "--save", "`"$sav`"", "--dump-dir", "`"$ref`"", "--dump-every", $ncont) "$WorkDir\continue-ref.wav"
+    "info  save file sha256 (first 16) $before; headless Continue run of $ncont frames: $(Hashes $hc), samples $(Sha "$WorkDir\continue-ref.wav")"
     $log = "$WorkDir\continue-window.log"
-    $p = Start-Player @("--window", "--script", "`"$scripts\continue.txt`"", "--save", "`"$sav`"", "--stats") $log
+    $p = Start-Player @("--window", "--script", "`"$scripts\$ContinueScript.txt`"", "--save", "`"$sav`"", "--stats") $log
     try {
         $reached = Sleep-Until 400 { (Last-Frame $log) -ge $ncont + 20 }
         $win = [Wt]::Find($p.Id)
@@ -312,6 +322,18 @@ if ($Only -contains "save") {
         $rp = (Get-ChildItem $ref -Filter *.png | select -First 1).FullName; $k1 = 0; $b = [Wt]::Content($rp, $cfg.w, $cfg.h, [ref]$k1)
         $d = [Wt]::Diff($a, $b)
         Check "the window shows the loaded game (picture equals the headless Continue)" ($reached -and $d -lt 1) ("mean diff {0:N2} against {1}" -f $d, (Split-Path $rp -Leaf))
+        if ($reached) {
+            # the loaded game (world map, then nobody presses a key) in real time: frame counter against the clock, CPU, audio queue
+            $cpu0 = $p.TotalProcessorTime.TotalSeconds; $t0 = Get-Date
+            $sw = [Diagnostics.Stopwatch]::StartNew(); $pts = @(); $lastf = -1
+            while ($sw.Elapsed.TotalSeconds -lt 30) { $f = Last-Frame $log; if ($f -ne $lastf) { $pts += , @($sw.Elapsed.TotalSeconds, $f); $lastf = $f }; Start-Sleep -Milliseconds 40 }
+            $p.Refresh(); $cpu = ($p.TotalProcessorTime.TotalSeconds - $cpu0) / ((Get-Date) - $t0).TotalSeconds
+            $rate = ($pts[$pts.Count - 1][1] - $pts[1][1]) / ($pts[$pts.Count - 1][0] - $pts[1][0])
+            $fps = @(Stats $log | select -Skip 2 | % { $_[0] })
+            $last = (Get-Content $log | ? { $_ -match "underrun" } | select -Last 1)
+            Check "loaded game: frame rate is real time by the wall clock" ([math]::Abs($rate / $cfg.fps - 1) -lt 0.006) ("{0:N3} frames per second over 30 s from frame {1} ({2:N0} % of one core); the player's --stats mean {3:N3}, min {4:N2}, max {5:N2}" -f $rate, $pts[1][1], ($cpu * 100), ($fps | Measure-Object -Average).Average, ($fps | Measure-Object -Minimum).Minimum, ($fps | Measure-Object -Maximum).Maximum)
+            Check "loaded game: audio queue without underrun or dropped audio" ($last -match "underrun 0 frames, dropped 0") $last
+        }
         [Wt]::Close($win); $p.WaitForExit(15000) | Out-Null
         Check "the Continue run exits 0" ($p.HasExited -and $p.ExitCode -eq 0)
     }

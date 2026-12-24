@@ -14,6 +14,9 @@ Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200):
                 every 1200 frames: random play puts the game to sleep (Field menu > Sleep, BIOS Stop) and the chord is what wakes it
   soak-strong.txt  title screen, Continue > Data 1, then seeded random buttons (seed 4096, the same chord) up to frame 330000: run it on a save with
                 the strong party of `gba_scenarios.py save boss` so that random play wins its battles and goes further than level 1 can
+  journey-jp.txt, journey-us.txt  tools/gba-journey-jp.txt / -us.txt: the recorded new game, Toltus and a save at the world map of the Japanese (30572 frames)
+                and USA (25851 frames) dumps; `--save` of a run is the world-map save the other regions' soaks and harvests continue from
+  soak-strong-jp.txt  the same from the Japanese dump's Continue (continue-jp.txt), random buttons from frame 11000
   journey.txt   tools/gba-journey.txt: the recorded play (Toltus, world map, menu tour, three encounters, an item,
                 a save at the world map, 38912 frames), keys only
   story.txt     tools/gba-story.txt: the journey up to its save, the world map to the South Forest, the Wild Boar scene, forest fights
@@ -21,6 +24,10 @@ Right=0x10 Left=0x20 Up=0x40 Down=0x80 R=0x100 L=0x200):
   save.txt      the journey cut after its save (35012 frames): Select > Save > Data 1 > Yes on the world map
   lang-<n>.txt  language menu Down x n (1 Deutsch, 2 Francais, 3 Italiano, 4 Espanol), then the newgame taps; 12000 frames
   continue.txt  title screen, Start, A (Continue), A (Data 1), Up (Yes), A: loads the slot a save run wrote
+  audioref.txt  continue.txt, then (frames 11000 to 11704) the field menu opened, Down x3, Up x2, closed, opened and closed, a second apart: the sounds for the
+                comparison with another emulator (gba_reference.py audio), AUDIOREF_FRAMES = 15000 frames, on a world-map save
+  continue-jp.txt  the same for the Japanese dump (AN8J): its title takes longer (a skip press, then Continue, Data 1, Yes at 9504, 10008, 10312, 10560+10600);
+                load a save made by playing that dump, the screen is the world map at frame 11000
 Press = 4 frames. Nothing here depends on the ROM.
 """
 import os
@@ -69,6 +76,8 @@ def newgame_events():
 
 
 JOURNEY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-journey.txt")
+JOURNEY_JP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-journey-jp.txt")
+JOURNEY_US = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-journey-us.txt")
 STORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gba-story.txt")
 STORY_FRAMES = 43924
 SOAK_FRAMES = 120000
@@ -106,6 +115,22 @@ def continue_events():
     return ev + [(9000, "START"), (9100, "A"), (9200, "A"), (9300, "UP"), (9320, "A")]
 
 
+AUDIOREF_FRAMES = 15000
+
+
+def audioref_events():
+    """For the sound comparison with another emulator (gba_reference.py audio): Continue, then a quiet world map (only the music) from the load to frame 11000,
+    then the field menu opened and closed with cursor moves a second apart (the menu sounds at known frames), then the music again."""
+    ev = continue_events()
+    return ev + [(11000, "SELECT"), (11120, "DOWN"), (11200, "DOWN"), (11280, "DOWN"), (11360, "UP"), (11440, "UP"), (11520, "B"), (11600, "SELECT"), (11700, "B")]
+
+
+def continue_jp_events():
+    """Japanese dump: the title screen is slower, the first A only ends its animation; see the module doc."""
+    ev = [(f, "A") for f in range(300, 9000, 50)]
+    return ev + [(9000, "START"), (9504, "A"), (10008, "A"), (10312, "A"), (10560, "UP"), (10600, "A")]
+
+
 def main():
     if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         sys.exit("usage: gba_scripts.py OUTPUT_DIR")
@@ -115,6 +140,10 @@ def main():
         f.write(taps(newgame_events()))
     with open(os.path.join(out, "continue.txt"), "w") as f:
         f.write(taps(continue_events()))
+    with open(os.path.join(out, "audioref.txt"), "w") as f:
+        f.write(taps(audioref_events()))
+    with open(os.path.join(out, "continue-jp.txt"), "w") as f:
+        f.write(taps(continue_jp_events()))
     for n in range(1, len(LANGUAGES)):
         with open(os.path.join(out, f"lang-{n}.txt"), "w") as f:
             f.write(taps(language_events(n)))
@@ -126,6 +155,11 @@ def main():
         f.write(lcg_script(2024, SOAK_LONG_FRAMES, wake=WAKE_EVERY))
     with open(os.path.join(out, "soak-strong.txt"), "w") as f:
         f.write(taps(continue_events()) + lcg_script(4096, SOAK_LONG_FRAMES, first=10500, wake=WAKE_EVERY))
+    for tag, path in (("jp", JOURNEY_JP), ("us", JOURNEY_US)):
+        with open(os.path.join(out, f"journey-{tag}.txt"), "w") as f:
+            f.write(journey_lines(path=path))
+    with open(os.path.join(out, "soak-strong-jp.txt"), "w") as f:
+        f.write(taps(continue_jp_events()) + lcg_script(4096, SOAK_LONG_FRAMES, first=11000, wake=WAKE_EVERY))
     with open(os.path.join(out, "story.txt"), "w") as f:
         f.write(journey_lines(path=STORY))
     with open(os.path.join(out, "save.txt"), "w") as f:
