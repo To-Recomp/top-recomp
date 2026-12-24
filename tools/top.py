@@ -236,6 +236,10 @@ def bundled_player(plat: str) -> Path | None:
     return p if p.exists() else None
 
 
+# The prebuilt Linux players link these dynamically (docs/product.md); the package names are Debian's and Fedora's.
+PLAYER_LIBS = {"libasound.so.2": "libasound2 (Debian/Ubuntu: libasound2 or libasound2t64) / alsa-lib (Fedora)"}
+
+
 def which(*names: str) -> str | None:
     for n in names:
         p = shutil.which(n)
@@ -285,6 +289,34 @@ def tool_version(cmd: list[str]) -> str:
         return (r.stdout or r.stderr).splitlines()[0].strip() if (r.stdout or r.stderr) else ""
     except (OSError, subprocess.TimeoutExpired, IndexError):
         return ""
+
+
+def missing_player_libs() -> list[str]:
+    """Shared libraries the prebuilt Linux players load at start-up that this machine lacks (a server or container
+    image without the sound libraries); empty elsewhere. Even `--no-audio` needs them: the loader refuses the player."""
+    if sys.platform != "linux":
+        return []
+    import ctypes
+    missing = []
+    for lib in PLAYER_LIBS:
+        try:
+            ctypes.CDLL(lib)
+        except OSError:
+            missing.append(lib)
+    return missing
+
+
+def cargo_problem() -> str | None:
+    """Why `cargo` cannot build here: None when it runs, else its first line of complaint (a rustup with no default
+    toolchain installed is on the PATH and fails every call). Only called when `cargo` is on the PATH."""
+    try:
+        r = subprocess.run([which("cargo") or "cargo", "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    if r.returncode == 0:
+        return None
+    lines = [l for l in (r.stderr or r.stdout).splitlines() if l.strip()]
+    return lines[0].strip() if lines else f"exit status {r.returncode}"
 
 
 def msvc_present() -> bool:
@@ -450,8 +482,11 @@ def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
     if plat in ("sfc", "gba"):
         engine = engine_dir("snes-core" if plat == "sfc" else "nds-core")
         cargo = which("cargo")
-        lift = bool(cargo and engine)
-        if cargo:
+        broken = cargo_problem() if cargo else None
+        lift = bool(cargo and not broken and engine)
+        if broken:
+            notes.append(f"cargo: {cargo} does not run ({broken}); install a toolchain (`rustup default stable`) to lift the game; not needed to play")
+        elif cargo:
             notes.append(f"cargo: {tool_version(['cargo', '--version'])}")
         else:
             notes.append("cargo: not found (install Rust from https://rustup.rs to lift the game; not needed to play)")
@@ -459,6 +494,9 @@ def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
                      f"engine sources ({'snes-core' if plat == 'sfc' else 'nds-core'}): not found (a release archive carries them in engine/)")
         player = bundled_player(plat)
         notes.append(f"bundled player: {player}" if player else "bundled player (bin/): none in this tree")
+        libs = missing_player_libs() if player else []
+        if libs:
+            return "missing", notes + [f"missing: {lib}, install {PLAYER_LIBS[lib]}" for lib in libs]
         if lift:
             return "ready", notes + [f"prepare lifts the game into native code (about {disk_need} GiB scratch, {mem_need} GiB memory)"]
         if player:
@@ -560,32 +598,46 @@ def install_player(exe: Path, data: Path) -> Path:
 def prepare_rust(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
     engine = engine_dir("snes-core" if plat == "sfc" else "nds-core")
     cargo = which("cargo")
+    broken = cargo_problem() if cargo else None
     liftable = c["profile"] in LIFTED_PROFILES or not bundled_player(plat)
-    if not a.interpreter_only and cargo and engine and liftable:
+    why = ""
+    if not a.interpreter_only and cargo and not broken and engine and liftable:
         build = data / "build"
         target = build / "target"
         crate = f"top-{plat}"
         env = {("TOP_SFC_ROM" if plat == "sfc" else "TOP_GBA_ROM"): str(Path(c["file"]).resolve()), "CARGO_TARGET_DIR": str(target)}
         launcher_line("progress 0.10 Lifting the game into native code (a few minutes)")
-        run_cmd(["cargo", "build", "--release", f"-j{a.jobs}", "-p", crate, "--manifest-path", ROOT / "Cargo.toml"], env=env)
-        exe = target / "release" / (crate + EXE)
-        if a.harvest:
-            harvest = HERE / "gba_harvest.sh"
-            if plat != "gba" or WINDOWS or c["profile"] != "gba-eu" or not which("bash"):
-                raise TopError("--harvest needs the GBA Europe dump (gba-eu), Linux and bash")
-            work = build / "harvest"
-            run_cmd(["bash", harvest, exe, c["file"], work])
-            shutil.copy2(work / "new.cover", ROOT / "config" / "gba-eu.cover")
-            say("rebuilding with the grown cover file")
+        try:
             run_cmd(["cargo", "build", "--release", f"-j{a.jobs}", "-p", crate, "--manifest-path", ROOT / "Cargo.toml"], env=env)
-        installed = install_player(exe, data)
-        if not a.keep_build:
+            exe = target / "release" / (crate + EXE)
+            if a.harvest:
+                harvest = HERE / "gba_harvest.sh"
+                if plat != "gba" or WINDOWS or c["profile"] != "gba-eu" or not which("bash"):
+                    raise TopError("--harvest needs the GBA Europe dump (gba-eu), Linux and bash")
+                work = build / "harvest"
+                run_cmd(["bash", harvest, exe, c["file"], work])
+                shutil.copy2(work / "new.cover", ROOT / "config" / "gba-eu.cover")
+                say("rebuilding with the grown cover file")
+                run_cmd(["cargo", "build", "--release", f"-j{a.jobs}", "-p", crate, "--manifest-path", ROOT / "Cargo.toml"], env=env)
+            installed = install_player(exe, data)
+        except TopError as e:
+            # The lifted build is an optimisation of a game that already plays: an old rustc, no network for crates.io or
+            # too little memory must not leave the player with nothing.
+            if a.harvest or not bundled_player(plat):
+                raise
             shutil.rmtree(build, ignore_errors=True)
-        return installed, "lifted"
+            why = f"the lifted build failed ({e})"
+        else:
+            if not a.keep_build:
+                shutil.rmtree(build, ignore_errors=True)
+            return installed, "lifted"
     player = bundled_player(plat)
     if not player:
         raise TopError(f"cannot build: {'no Rust toolchain' if not cargo else 'no engine sources'} and no bundled player; run `top doctor`")
-    why = "asked for" if a.interpreter_only else ("no Rust toolchain" if not cargo else "no engine sources" if not engine else "no lifted code exists for this dump")
+    libs = missing_player_libs()
+    if libs:
+        raise TopError(f"the prebuilt player needs {', '.join(libs)}, which this computer lacks: install {'; '.join(PLAYER_LIBS[l] for l in libs)} (run `top doctor`)")
+    why = why or ("asked for" if a.interpreter_only else (f"{cargo} does not run: {broken}" if broken else "no Rust toolchain" if not cargo else "no engine sources" if not engine else "no lifted code exists for this dump"))
     say(f"note: {why}: installing the bundled interpreter-only player "
         "(slower than the lifted one, same game)")
     launcher_line("warn the game runs on the interpreter: slower, same game")
@@ -719,6 +771,8 @@ def cmd_run(a, extra: list[str]) -> int:
     c = classify(Path(a.file), with_hash=False)
     if not c["release"]:
         raise TopError(f"{a.file}: {c['note'] or 'not a Tales of Phantasia image'}")
+    if c["profile"] != rec["profile"] and c["release"] == rec.get("release"):
+        c = classify(Path(a.file))  # a fan translation has a profile of its own that only the image's hash tells from the retail one
     if c["profile"] != rec["profile"]:
         raise TopError(f"{data} was prepared for {rec['profile']} but this file is {c['profile']}: run `top prepare` again (or use another --data)")
     exe = data / rec["exe"]
