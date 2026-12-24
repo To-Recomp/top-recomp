@@ -396,3 +396,34 @@ def test_language_is_a_live_ewram_byte_and_is_refused_in_a_save_file():
         gc.apply(c, "language 5".split())
     with pytest.raises(ValueError, match="not in the saved"):
         gc.Cheats(make_slot()).language = 1  # a save file does not hold it
+
+
+def test_story_is_the_saved_u32_the_castle_scripts_compare_with_0x402():
+    mem = make_slot()
+    c = gc.Cheats(mem)
+    c.story = "euclid-gate"
+    assert c.story == 0x402
+    # window C: slot 0x378 + (0x151C - 0xA60), little endian: the script variable 0x4c is the 32-bit word, not a halfword
+    assert bytes(mem.data[0x378 + 0x151C - 0xA60 :][:4]) == b"\x02\x04\x00\x00"
+    c.story = "0x500"
+    assert c.story == 0x500 and "story 0x500" in c.report()
+    gc.apply(c, ["story", "EUCLID-GATE"])
+    assert c.story == 0x402
+    gc.apply(c, ["story", "1025"])
+    assert c.story == 1025
+    for bad in ("nowhere", "-1", str(1 << 32)):
+        with pytest.raises(ValueError):
+            c.story = bad
+    assert c.story == 1025, "a refused value changes nothing"
+
+
+def test_story_edit_of_a_save_file_and_the_stories_listing(tmp_path, capsys):
+    src, out = tmp_path / "a.sav", tmp_path / "b.sav"
+    src.write_bytes(make_slot().raw() * 2)
+    gc.main(["edit", str(src), str(out), "story euclid-gate"])
+    mem = gc.SlotMemory(out.read_bytes()[:0x1000])
+    assert mem.valid() and gc.Cheats(mem).story == 0x402
+    capsys.readouterr()
+    gc.main(["stories"])
+    listing = capsys.readouterr().out
+    assert "euclid-gate" in listing and "0x402" in listing

@@ -6,6 +6,7 @@ session (`top-gba --repl`, see gba_session.py) or in a save file (the 8 KiB EEPR
     gba_cheat.py edit SAVE OUT [--slot N] CHEAT...             write a changed copy of SAVE (the checksum is recomputed)
     gba_cheat.py live PLAYER ROM CHEAT... [--save F] [--run N] start a session, apply the cheats, run N frames, print the party
     gba_cheat.py places                                        the named world-map positions
+    gba_cheat.py stories                                       the named story states of `story`
 
 A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same words a session file takes after `cheat`:
 
@@ -30,6 +31,9 @@ A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same word
     heal [WHO]                   full HP/TP and no status (KO included) for WHO or the whole party
     hurt WHO HP [TP]             current HP (and TP) only, the maximum stays; HP 0 knocks WHO out (status KO)
     world X Y | world PLACE     the world-map position (pixels) or a named one (`places`); only a save edit moves the player for real
+    story N | story NAME         the story-progress word (script variable 0x4c, see STORY below; 0x400 when the party reaches Euclid) as a number or a
+                                 named state (`stories`): `story euclid-gate` (0x402) makes the watchmen of Euclid Castle say "All is well!" / "Please,
+                                 go right on in."; in a save file or a running game alike (it is part of the saved work RAM)
 
 WHO is a name (`cress`, `mint`, `arche`, `claus` = Klarth, `chester`, `suzu`) or a party slot 0..7. Everything here was found by playing and
 diffing RAM, not by reading the game's code: `docs/gba.md` lists what is verified.
@@ -68,6 +72,12 @@ LANGUAGES = ("english", "deutsch", "francais", "italiano", "espanol")
 PARTY = IWRAM + 0xF80  # four u16 character ids (record index + 1), 0 = empty slot; the field menu and the battle list them in this order
 GALD = (IWRAM + 0xF94, IWRAM + 0x16CC)  # u32, kept twice
 WORLD = (IWRAM + 0x19E8, IWRAM + 0x19EC)  # u32 x, y in pixels
+# The story-progress word, a u32 in the saved work RAM that the map scripts read as variable 0x4c (`e8 4c`: the interpreter copies it into its
+# variable bank at 0x030016F8 whenever a script starts, 0x030016AC + 0x4c, and back after it; a poke into the bank alone is overwritten, this
+# word is the storage; found by tracing the script interpreter's variable read, `trap 08004E94` of the player's --repl). 0x400 in the saves
+# made by the journey (Euclid reached); the gate watchmen of Euclid Castle compare it with 0x402.
+STORY = IWRAM + 0x151C
+STORIES = {"euclid-gate": (0x402, "the watchmen of Euclid Castle let the party in")}
 KO = 0x08  # bit of the status byte at character +0x4A
 SKILL_SLOTS = 0x74  # character +0x74: the technique ids on the four D-pad slots of the Skill screen (0 = empty); found by diffing the record after assigning
 STAT_WORDS = (0x20, 0x22, 0x24, 0x26, 0x28, 0x2A, 0x2C, 0x32, 0x34, 0x36, 0x38, 0x3A)  # u16 fields that grow with level (found by diffing a level-1 and a level-40 record)
@@ -351,13 +361,26 @@ class Cheats:
         for a, v in zip(WORLD, xy):
             self.mem.write(a, int(v).to_bytes(4, "little"))
 
+    @property
+    def story(self) -> int:
+        return int.from_bytes(self.mem.read(STORY, 4), "little")
+
+    @story.setter
+    def story(self, v) -> None:
+        if isinstance(v, str) and v.lower() in STORIES:
+            v = STORIES[v.lower()][0]
+        v = int(v, 0) if isinstance(v, str) else int(v)
+        if not 0 <= v <= 0xFFFFFFFF:
+            raise ValueError("the story word is a u32")
+        self.mem.write(STORY, v.to_bytes(4, "little"))
+
     def heal(self, who_=None) -> None:
         for c in self.party() if who_ is None else [self.char(who_)]:
             c.heal()
 
     def report(self) -> str:
         x, y = self.world
-        return "\n".join([*map(str, self.party()), f"party {' '.join(NAMES[i] for i in self.party_ids)}", f"gald {self.gald}", f"world position {x},{y}"])
+        return "\n".join([*map(str, self.party()), f"party {' '.join(NAMES[i] for i in self.party_ids)}", f"gald {self.gald}", f"world position {x},{y}", f"story {self.story:#x}"])
 
 
 def apply(c: Cheats, words: list[str]) -> str:
@@ -399,8 +422,10 @@ def apply(c: Cheats, words: list[str]) -> str:
         c.world = PLACES[a[0].lower()][0]
     elif d == "world" and len(a) == 2:
         c.world = (int(a[0], 0), int(a[1], 0))
+    elif d == "story" and len(a) == 1:
+        c.story = a[0]
     else:
-        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | skill WHO ID... | equip WHO ID... | party WHO... | language NAME|N | stats WHO N | heal [WHO] | hurt WHO HP [TP] | world X Y|PLACE)")
+        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | skill WHO ID... | equip WHO ID... | party WHO... | language NAME|N | stats WHO N | heal [WHO] | hurt WHO HP [TP] | world X Y|PLACE | story N|NAME)")
     return ""
 
 
@@ -522,6 +547,7 @@ def main(argv=None) -> None:
     p.add_argument("--slot", type=int, default=1)
     p.add_argument("cheat", nargs="+")
     sub.add_parser("places")
+    sub.add_parser("stories")
     p = sub.add_parser("live")
     p.add_argument("player")
     p.add_argument("rom")
@@ -532,6 +558,9 @@ def main(argv=None) -> None:
     if a.cmd == "places":
         for name, ((x, y), note) in PLACES.items():
             print(f"{name:<10} {x},{y}  {note}")
+    elif a.cmd == "stories":
+        for name, (v, note) in STORIES.items():
+            print(f"{name:<12} {v:#x}  {note}")
     elif a.cmd in ("show", "edit"):
         image, mem = load_slot(a.save, a.slot)
         if not mem.valid():
