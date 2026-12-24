@@ -32,7 +32,7 @@ def test_a_run_without_sound_counters_gives_none_of_them():
 
 def test_press_files_of_the_soak_routes_are_well_formed():
     tools = Path(__file__).resolve().parents[1] / "tools"
-    for name in ("psp-soak-fve.press", "psp-soak-ndx.press"):
+    for name in ("psp-soak-fve.press", "psp-soak-ndx.press", "ps1-soak.press"):
         args = ps.press_file_args(tools / name)
         assert len(args) > 100 and args[0] == "--press"
         assert args[1].split(":")[0].isdigit()
