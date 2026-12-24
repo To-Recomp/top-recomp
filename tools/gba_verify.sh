@@ -2,15 +2,16 @@
 # Acceptance run of the lifted GBA player: every script runs lifted and with --interp, frame and audio hashes must be
 # identical; --verify additionally replays every N-th recompiled block on the interpreter and compares CPU, memory and cycles.
 #
-# usage: tools/gba_verify.sh PLAYER ROM WORK_DIR [scenarios]
-#   scenarios  only the recorded play scenarios (tools/gba_scenarios.py) and their --verify rows
+# usage: tools/gba_verify.sh PLAYER ROM WORK_DIR [scenarios [NAME]]
+#   scenarios  only the recorded play scenarios (tools/gba_scenarios.py) and their --verify rows, only NAME when given
 #   PLAYER    `top-gba` built with the ROM lifted (see `top prepare`)
 #   ROM       the EU dump (AN8P)
 #   WORK_DIR  scratch directory (scripts, a scratch save, the table), never next to the ROM
 # Prints one line per script: frames, hashes, lifted share of CPU cycles and fps of both runs; exits 1 on any mismatch.
 set -uo pipefail
-[ $# -eq 3 ] || [ "${4:-}" = scenarios ] || { sed -n '2,10p' "$0" | cut -c3-; exit 2; }
-BIN=$1 ROM=$2 W=$3 ONLY=${4:-all}
+[ $# -eq 3 ] || [ "${4:-}" = scenarios ] || { sed -n '2,11p' "$0" | cut -c3-; exit 2; }
+BIN=$1 ROM=$2 W=$3 ONLY=${4:-all} NAME=${5:-}
+want() { [ -z "$NAME" ] || [ "$NAME" = "$1" ]; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$W"
 python3 "$HERE/gba_scripts.py" "$W/scripts"
@@ -59,8 +60,9 @@ scenario() { # name frames
     [ -n "$hl" ] && [ "$hl" = "$hi" ] && [ "$sl" = "$si" ] || { verdict=MISMATCH; bad=1; }
     printf '%-14s %6s frames  fb/audio %s  save %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s\n' "$name" "$frames" "$hl" "${sl:0:12}" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict"
 }
-scenario boss 100000
-scenario gameover 100000
+want boss && scenario boss 100000
+want gameover && scenario gameover 100000
+want saves && scenario saves 100000
 if [ "$ONLY" = all ]; then
 # --verify clones and hashes the whole machine per checked block: a few thousand frames at a dense sampling, whole scripts sparsely.
 for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "story 43924 4001 story.txt" "random-424242 20000 4001 random-424242.txt"; do
@@ -70,8 +72,9 @@ for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "sto
     echo "$out" | grep -q ' 0 mismatches' || bad=1
 done
 fi
-for spec in "boss 100000 4001" "gameover 100000 4001"; do
+for spec in "boss 100000 4001" "gameover 100000 4001" "saves 100000 4001"; do
     read -r name frames every <<< "$spec"
+    want "$name" || continue
     read -ra args < "$HERE/gba-sc-$name.args"
     cp "$W/sc-$name.sav" "$W/sc-$name-v.sav"
     out=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$HERE/gba-sc-$name.txt" "${args[@]}" --save "$W/sc-$name-v.sav" --verify "$every" 2>&1 | grep '^verify:')

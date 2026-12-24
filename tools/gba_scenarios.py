@@ -166,9 +166,83 @@ def gameover(s):
     walk(s, 100_000, seed=84)
 
 
+FIELD_MENU = {"at": 0}  # Skill .. Save = 0..9, 0 after a load
+SAVE_CURSOR = {"slot": 1}  # the Save and Continue lists open on the slot saved last (Data 1 in the journey's save)
+
+
+def save_to(s, slot):
+    """Field menu > Save (last entry) > Data `slot` > Yes; the EEPROM image afterwards, as `gba_cheat.load_slot` reads it."""
+    import tempfile
+
+    s.tap("select", PRESS, GAP)
+    for _ in range((9 - FIELD_MENU["at"]) % 10):  # the menu opens on the entry used last
+        s.tap("down", PRESS, 20)
+    FIELD_MENU["at"] = 9
+    s.tap("a", PRESS, 200)
+    if slot != SAVE_CURSOR["slot"]:  # the list opens on the slot saved last
+        s.tap("down" if slot == 2 else "up", PRESS, 60)
+    SAVE_CURSOR["slot"] = slot
+    s.tap("a", PRESS, 120)
+    s.tap("up", PRESS, 120)  # the question starts on No
+    s.tap("a", PRESS, 120)
+    s.run(600, "none")
+    for _ in range(4):  # "Data successfully saved." and the Save list: B closes them
+        s.tap("b", PRESS, 60)
+    with tempfile.TemporaryDirectory() as d:
+        s.save_file(str(Path(d) / "image.sav"))
+        image, mem = gc.load_slot(Path(d) / "image.sav", slot)
+    assert mem.valid(), f"Data {slot} has a wrong checksum"
+    return gc.Cheats(mem)
+
+
+def power_cycle_to(s, slot):
+    """A soft reset (A+B+Start+Select), the health screen, the title screen and Continue > Data `slot` > Yes (the list opens on the slot saved
+    last, also after a reset: `SAVE_CURSOR`), as gc.boot does from a fresh start."""
+    import gba_scripts
+    import tempfile
+
+    s.run(10, "a+b+start+select")
+    base = total_frames(s)
+    events = [(base + f, "A") for f in range(300, 9000, 50)] + [(base + 9000, "START"), (base + 9100, "A")]
+    with tempfile.TemporaryDirectory() as d:
+        script = Path(d) / "title.txt"
+        script.write_text(gba_scripts.taps(events))
+        s.play(script, base + 9250, first=base)
+    if slot != SAVE_CURSOR["slot"]:
+        s.tap("down", PRESS, 60)
+    FIELD_MENU["at"] = 0
+    s.tap("a", PRESS, 100)
+    s.tap("up", PRESS, 100)
+    s.tap("a", PRESS, 100)
+    s.run(1200, "none")
+    assert mode(s) == gc.MODE_WORLD, hex(mode(s))
+
+
+def saves(s):
+    """Data 2 written (a fresh slot) next to Data 1, Data 1 overwritten with other gald, a soft reset, Continue > Data 2 and Continue > Data 1 each give
+    their own gald back; then random play."""
+    dialogs(s)
+    c = gc.Cheats(gc.SessionMemory(s))
+    assert c.gald == 100, c.gald
+    two = save_to(s, 2)
+    assert two.gald == 100 and two.world == c.world
+    c.gald = 4321
+    one = save_to(s, 1)
+    assert one.gald == 4321, f"Data 1 holds {one.gald} gald"
+    c.gald = 55  # a live value that neither slot holds
+    power_cycle_to(s, 2)
+    assert c.gald == 100, f"Continue > Data 2 gave {c.gald} gald, not 100"
+    dialogs(s, 10)
+    power_cycle_to(s, 1)
+    assert c.gald == 4321, f"Continue > Data 1 gave {c.gald} gald, not 4321"
+    dialogs(s, 10)
+    walk(s, 100_000, seed=2)
+
+
 SCENARIOS = {
     "boss": (STRONG, boss),
     "gameover": (WEAK, gameover),
+    "saves": (["heal", "world 720 2448"], saves),
 }
 
 
