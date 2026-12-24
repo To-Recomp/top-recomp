@@ -87,6 +87,7 @@ class Session:
         self.keys = 0
         self.held = False
         self.history = []  # (frames, keys) of every run since the start, back to the last `restore`
+        self.pokes = []  # (frame, addr, byte) of every poke since the start, back to the last `restore`: `--poke` arguments of a replay
         self.snaps = {}
 
     def cmd(self, line: str) -> str:
@@ -172,15 +173,22 @@ class Session:
 
     def poke(self, addr, value, size=1):
         self.cmd(f"poke {addr:x} {value:x} {size}")
+        frame = sum(n for n, _ in self.history) + 1  # the poke lands before the next frame runs (`--poke` counts frames from 1)
+        self.pokes += [(frame, addr + i, (value >> 8 * i) & 0xFF) for i in range(size)]
+
+    def poke_args(self):
+        """The pokes of the session as `--poke` arguments for a replay of `script()` (`top-gba --poke FRAME:ADDR:VAL`, one byte each)."""
+        return [x for f, a, v in self.pokes for x in ("--poke", f"{f}:{a:x}:{v:x}")]
 
     def snap(self, name):
         self.cmd(f"snap {name}")
-        self.snaps[name] = (list(self.history), self.keys)
+        self.snaps[name] = (list(self.history), self.keys, len(self.pokes))
 
     def restore(self, name):
         r = self.cmd(f"restore {name}")
-        history, self.keys = self.snaps[name]
+        history, self.keys, pokes = self.snaps[name]
         self.history = list(history)
+        del self.pokes[pokes:]
         return r
 
     def wav(self, name):
@@ -191,7 +199,7 @@ class Session:
 
     def reset(self, fresh=False):
         r = self.cmd("reset fresh" if fresh else "reset")
-        self.history, self.snaps = [], {}
+        self.history, self.snaps, self.pokes = [], {}, []
         return r
 
     def play(self, script, until=None, first=None):

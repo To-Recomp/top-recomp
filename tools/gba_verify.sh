@@ -2,14 +2,15 @@
 # Acceptance run of the lifted GBA player: every script runs lifted and with --interp, frame and audio hashes must be
 # identical; --verify additionally replays every N-th recompiled block on the interpreter and compares CPU, memory and cycles.
 #
-# usage: tools/gba_verify.sh PLAYER ROM WORK_DIR
+# usage: tools/gba_verify.sh PLAYER ROM WORK_DIR [scenarios]
+#   scenarios  only the recorded play scenarios (tools/gba_scenarios.py) and their --verify rows
 #   PLAYER    `top-gba` built with the ROM lifted (see `top prepare`)
 #   ROM       the EU dump (AN8P)
 #   WORK_DIR  scratch directory (scripts, a scratch save, the table), never next to the ROM
 # Prints one line per script: frames, hashes, lifted share of CPU cycles and fps of both runs; exits 1 on any mismatch.
 set -uo pipefail
-[ $# -eq 3 ] || { sed -n '2,9p' "$0" | cut -c3-; exit 2; }
-BIN=$1 ROM=$2 W=$3
+[ $# -eq 3 ] || [ "${4:-}" = scenarios ] || { sed -n '2,10p' "$0" | cut -c3-; exit 2; }
+BIN=$1 ROM=$2 W=$3 ONLY=${4:-all}
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$W"
 python3 "$HERE/gba_scripts.py" "$W/scripts"
@@ -32,6 +33,7 @@ run() { # name frames script [extra args]
     [ -n "$hl" ] && [ "$hl" = "$hi" ] || { verdict=MISMATCH; bad=1; }
     printf '%-14s %6s frames  fb/audio %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s\n' "$name" "$frames" "$hl" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict"
 }
+if [ "$ONLY" = all ]; then
 run journey 38912 journey.txt
 run story 43924 story.txt
 run newgame 26000 newgame.txt
@@ -40,11 +42,40 @@ run save 35100 save.txt
 run continue 10500 continue.txt --save "$SAVE"
 for seed in 7919 15838 23757 12345 424242; do run "random-$seed" 20000 "random-$seed.txt"; done
 run soak 120000 soak.txt
+fi
+# Recorded play scenarios (tools/gba_scenarios.py): an edited copy of the journey's save, the keys, the pokes of the forced encounters. Lifted and
+# interpreted runs start from the same save and must end with the same hashes and the same save file.
+scenario() { # name frames
+    local name=$1 frames=$2 hl hi sl si verdict=ok
+    python3 "$HERE/gba_scenarios.py" save "$name" "$SAVE" "$W/sc-$name.sav"
+    local args
+    read -ra args < "$HERE/gba-sc-$name.args"
+    cp "$W/sc-$name.sav" "$W/sc-$name-l.sav"; cp "$W/sc-$name.sav" "$W/sc-$name-i.sav"
+    local lo io
+    lo=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$HERE/gba-sc-$name.txt" "${args[@]}" --save "$W/sc-$name-l.sav" --stats 2>&1)
+    io=$(nice -n 19 "$BIN" "$ROM" --interp --headless --frames "$frames" --script "$HERE/gba-sc-$name.txt" "${args[@]}" --save "$W/sc-$name-i.sav" --stats 2>&1)
+    hl=$(echo "$lo" | hash_of) hi=$(echo "$io" | hash_of)
+    sl=$(sha256sum < "$W/sc-$name-l.sav") si=$(sha256sum < "$W/sc-$name-i.sav")
+    [ -n "$hl" ] && [ "$hl" = "$hi" ] && [ "$sl" = "$si" ] || { verdict=MISMATCH; bad=1; }
+    printf '%-14s %6s frames  fb/audio %s  save %s  lifted %5s %%  %6s fps lifted, %6s fps interp  %s\n' "$name" "$frames" "$hl" "${sl:0:12}" "$(echo "$lo" | share_of)" "$(echo "$lo" | fps_of)" "$(echo "$io" | fps_of)" "$verdict"
+}
+scenario boss 100000
+scenario gameover 100000
+if [ "$ONLY" = all ]; then
 # --verify clones and hashes the whole machine per checked block: a few thousand frames at a dense sampling, whole scripts sparsely.
 for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "story 43924 4001 story.txt" "random-424242 20000 4001 random-424242.txt"; do
     read -r name frames every script <<< "$spec"
     out=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$W/scripts/$script" --verify "$every" 2>&1 | grep '^verify:')
     echo "verify $every: $name ($frames frames) -> $out"
+    echo "$out" | grep -q ' 0 mismatches' || bad=1
+done
+fi
+for spec in "boss 100000 4001" "gameover 100000 4001"; do
+    read -r name frames every <<< "$spec"
+    read -ra args < "$HERE/gba-sc-$name.args"
+    cp "$W/sc-$name.sav" "$W/sc-$name-v.sav"
+    out=$(nice -n 19 "$BIN" "$ROM" --headless --frames "$frames" --script "$HERE/gba-sc-$name.txt" "${args[@]}" --save "$W/sc-$name-v.sav" --verify "$every" 2>&1 | grep '^verify:')
+    echo "verify $every: scenario $name ($frames frames) -> $out"
     echo "$out" | grep -q ' 0 mismatches' || bad=1
 done
 [ $bad = 0 ] && echo PASS || echo FAIL
