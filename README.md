@@ -37,7 +37,7 @@ scripts/top prepare "Tales of Phantasia (Japan).sfc"      # builds the player fo
 scripts/top run "Tales of Phantasia (Japan).sfc"          # plays; saves go to the data folder
 ```
 
-On Windows use `scripts\top.cmd` (or `scripts\top.ps1`); a release archive bundles its own Python, a checkout needs Python 3.11+. A PlayStation image is given as its `.cue`, a PSP image as its `.iso`. `--data DIR` chooses the data folder (default `~/.local/share/top-recomp`, `%LOCALAPPDATA%\top-recomp` on Windows); `run` takes `--scale N`, `--fullscreen`, `--no-audio` where the platform's player supports them and says so where it does not; everything after `--` goes to the player. The To-Recomp launcher drives the same commands through `recomplauncher.json`.
+On Windows use `scripts\top.cmd`; a release archive bundles its own Python, a checkout needs Python 3.11+. (`scripts\top.ps1` does the same, but Windows refuses an unsigned script that came from a browser download: run `Unblock-File scripts\top.ps1` once, or use `top.cmd`.) A PlayStation image is given as its `.cue`, a PSP image as its `.iso`. `--data DIR` chooses the data folder (default `~/.local/share/top-recomp`, `%LOCALAPPDATA%\top-recomp` on Windows); `run` takes `--scale N`, `--fullscreen`, `--no-audio` where the platform's player supports them and says so where it does not; everything after `--` goes to the player. The To-Recomp launcher drives the same commands through `recomplauncher.json`.
 
 Release archives (`top-recomp-<version>-linux|windows-x86_64`, with `SHA256SUMS`) hold the code to prepare the game, the prebuilt generic players and the docs, never game data. `docs/product.md` describes what is inside and why a PlayStation or PSP player must compile on your machine.
 
@@ -57,7 +57,9 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 ### Troubleshooting
 
 - `top: Python 3.11 or newer is needed`: install Python from python.org or your package manager (not needed with a Windows release archive).
-- `top doctor` says `missing: ...`: install what it names (cmake, a C++ compiler, Rust from rustup.rs) and run it again; on Windows it offers a portable toolchain instead (`top prepare <image> --bootstrap-toolchain`).
+- `top doctor` says `missing: ...`: install what it names and run it again. PlayStation and PSP on Linux need cmake and a C++ compiler: `sudo apt install cmake g++` (Debian, Ubuntu), `sudo dnf install cmake gcc-c++` (Fedora); a Rust toolchain from rustup.rs is optional (SFC and GBA). On Windows `doctor` offers a portable toolchain instead (`top prepare <image> --bootstrap-toolchain`).
+- `libasound.so.2: cannot open shared object file` or `top doctor` naming `libasound.so.2`: the prebuilt SFC and GBA players need the ALSA library even with `--no-audio` (`sudo apt install libasound2` or `libasound2t64`, `sudo dnf install alsa-lib`); desktop installs have it, a minimal server or container image does not.
+- `cargo: ... does not run` in `top doctor`: rustup is installed without a toolchain (`rustup default stable`). `top prepare` then installs the prebuilt player, as it does when the lifted build fails.
 - `not a Tales of Phantasia release` or `not in dumps.toml`: the file is another dump, a patched image, a `.bin` without its `.cue` or a different game. `top identify` shows what it found. Use the `.cue` of a PlayStation disc, not the `.bin`.
 - `the image's executable is encrypted`: Narikiri Dungeon X retail needs an executable decrypted by a third-party tool you run yourself (`--module-file`); the Full Voice Edition is handled without one.
 - No sound or no window on a machine without a device: `top run <file> --no-audio`; the PlayStation and PSP players take `-- --no-window` for a run without a window.
@@ -73,7 +75,6 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 - **PlayStation**: the first walkable map is reached; the exit of Toltus on foot, player-driven battles, mini-games, CD-DA and XA voices are not verified (`docs/ps1.md`).
 - **Game Boy Advance**: Flash saves are not implemented (the Europe dump uses EEPROM); code copied to RAM at run time (the mixer) always runs interpreted (`docs/gba.md`). Japan and USA have no lifted build.
 - **Super Famicom**: indirect-jump targets nobody seeded run interpreted; only the NTSC Japanese dump was exercised (`docs/sfc.md`).
-- A release needs a first published archive before the launcher can install it; until then, use a checkout.
 
 ## Developing
 

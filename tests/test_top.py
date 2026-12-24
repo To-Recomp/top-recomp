@@ -72,6 +72,7 @@ def test_prepare_without_toolchain_installs_the_bundled_player_and_run_finds_it(
     fake_player.write_text("#!/bin/sh\n")
     monkeypatch.setattr(top, "bundled_player", lambda plat: fake_player)
     monkeypatch.setattr(top, "which", lambda *n: None)
+    monkeypatch.setattr(top, "missing_player_libs", lambda: [])
     data = tmp_path / "data"
     assert top.cmd_prepare(args(file=str(listed), data=str(data))) == 0
     rec = json.loads((data / "prepared.json").read_text())
@@ -82,6 +83,84 @@ def test_prepare_without_toolchain_installs_the_bundled_player_and_run_finds_it(
     assert cmd[0] == str(data / rec["exe"]) and cmd[1] == str(listed.resolve())
     assert cmd[cmd.index("--save") + 1] == str(data / "saves" / "gba-us.sav")
     assert cmd[cmd.index("--scale") + 1] == "3" and "--no-audio" in cmd
+
+
+def fake_cargo(tmp_path, monkeypatch, version_ok, build_ok):
+    """A `cargo` on the PATH: `--version` and `build` succeed or fail as asked (rustup without a default toolchain fails both)."""
+    bindir = tmp_path / "cargobin"
+    bindir.mkdir()
+    script = bindir / "cargo"
+    script.write_text("#!/bin/sh\ncase \"$1\" in\n"
+                      f"--version) {'echo cargo 1.0' if version_ok else 'echo \"error: no default toolchain configured\" >&2; exit 1'};;\n"
+                      f"*) {'exit 0' if build_ok else 'echo boom >&2; exit 101'};;\nesac\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    player = tmp_path / "top-gba"
+    player.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(top, "bundled_player", lambda plat: player)
+    monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
+    monkeypatch.setattr(top, "LIFTED_PROFILES", {"gba-us"})
+    monkeypatch.setattr(top, "missing_player_libs", lambda: [])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake cargo is a shell script")
+@pytest.mark.parametrize("version_ok", [False, True])
+def test_a_cargo_that_cannot_build_leaves_the_bundled_player_not_a_failed_prepare(tmp_path, listed, monkeypatch, capsys, version_ok):
+    fake_cargo(tmp_path, monkeypatch, version_ok=version_ok, build_ok=False)
+    data = tmp_path / "data"
+    assert top.cmd_prepare(args(file=str(listed), data=str(data))) == 0
+    assert json.loads((data / "prepared.json").read_text())["mode"] == "interpreter"
+    assert (data / "bin" / "top-game").exists() and not (data / "build").exists()
+    out = capsys.readouterr().out
+    assert ("does not run: error: no default toolchain" if not version_ok else "the lifted build failed") in out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake cargo is a shell script")
+def test_doctor_says_a_cargo_that_does_not_run_is_not_a_toolchain(tmp_path, monkeypatch):
+    fake_cargo(tmp_path, monkeypatch, version_ok=False, build_ok=True)
+    state, notes = top.platform_readiness("gba", tmp_path)
+    assert state == "interpreter-only"
+    assert any("does not run" in n and "rustup default stable" in n for n in notes)
+
+
+def test_a_machine_without_the_sound_library_is_told_before_the_player_is_installed(tmp_path, listed, monkeypatch):
+    player = tmp_path / "top-gba"
+    player.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(top, "bundled_player", lambda plat: player)
+    monkeypatch.setattr(top, "which", lambda *n: None)
+    monkeypatch.setattr(top, "missing_player_libs", lambda: ["libasound.so.2"])
+    state, notes = top.platform_readiness("gba", tmp_path)
+    assert state == "missing" and any("libasound.so.2" in n and "install" in n for n in notes)
+    with pytest.raises(top.TopError, match="libasound.so.2"):
+        top.cmd_prepare(args(file=str(listed), data=str(tmp_path / "data")))
+    assert not (tmp_path / "data" / "bin").exists()
+
+
+def test_a_translation_prepared_from_its_image_runs_from_the_same_image(tmp_path, monkeypatch):
+    """The header of a fan translation says the retail release; only its hash says which profile it was prepared as."""
+    image = tmp_path / "patched.gba"
+    image.write_bytes(gba_image())
+    sha1 = hashlib.sha1(image.read_bytes()).hexdigest()
+    releases = [{"id": "gba-us", "platform": "game-boy-advance", "region": "USA", "title": "Tales of Phantasia", "status": "alpha",
+                 "dump": [{"name": "patched", "kind": "translation", "sha1": sha1, "profile": "gba-us-fan"}]}]
+    monkeypatch.setattr(top, "load_releases", lambda: releases)
+    player = tmp_path / "top-gba"
+    player.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(top, "bundled_player", lambda plat: player)
+    monkeypatch.setattr(top, "which", lambda *n: None)
+    monkeypatch.setattr(top, "missing_player_libs", lambda: [])
+    data = tmp_path / "data"
+    assert top.cmd_prepare(args(file=str(image), data=str(data))) == 0
+    assert json.loads((data / "prepared.json").read_text())["profile"] == "gba-us-fan"
+    execs = []
+    monkeypatch.setattr(top.os, "execv", lambda exe, cmd: execs.append(cmd))
+    monkeypatch.setattr(top.subprocess, "run", lambda cmd, **kw: execs.append(cmd) or type("R", (), {"returncode": 0})())  # Windows
+    assert top.cmd_run(args(file=str(image), data=str(data)), []) == 0
+    assert execs and execs[0][1] == str(image.resolve())
+    other = tmp_path / "retail.gba"
+    other.write_bytes(gba_image() + b"\0")
+    with pytest.raises(top.TopError, match="prepared for gba-us-fan"):
+        top.cmd_run(args(file=str(other), data=str(data)), [])
 
 
 def test_run_before_prepare_says_what_to_do(tmp_path, listed):
