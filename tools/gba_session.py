@@ -7,7 +7,8 @@ As a library (`from gba_session import Session`): `s = Session(player, rom, out=
 `s.peek(0x03000A28, 4)`, `s.poke(0x03000A28, 0x0C)`, `s.snap("a")`, `s.restore("a")`, `s.wav("x.wav")`, `s.save_file("x.sav")`, `s.reset()`.
 
 A session file is text, one directive per line, `#` starts a comment. Directives of the machine (`run N [KEYS]`, `shot`, `peek`, `poke`,
-`snap`, `restore`, `wav`, `save`, `reset`, `regs`, `stats`) go to the player as they are; on top:
+`snap`, `restore`, `wav`, `save`, `reset`, `regs`, `stats`, `watch ADDR [LEN]` / `unwatch` (the storing instruction of every write into work RAM),
+`trap PC...` / `untrap` (the registers each time an instruction is about to run; both need a player built from nds-core main)) go to the player as they are; on top:
 
     tap KEYS [HOLD [GAP]]      press KEYS (names joined by '+': a b l r select start up down left right) for HOLD frames (default 4),
                                then release for GAP frames (default 16)
