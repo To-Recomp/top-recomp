@@ -17,7 +17,8 @@ param(
     [string]$PressFile = "",
     [string]$Stalls = "",
     [string]$Label = "soak",
-    [string]$Env = ""
+    [string]$Env = "",
+    [ValidateSet("psp", "ps1")][string]$System = "psp"   # ps1: top_ps1.exe, a window run with --memcard-a (no stall or sound counters of its own)
 )
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @"
@@ -30,7 +31,8 @@ public static class Nt {
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
 $ms = Join-Path $WorkDir "memstick"; New-Item -ItemType Directory -Force $ms | Out-Null
 $log = Join-Path $WorkDir "$Label.err"
-$args1 = @("--disc", "`"$Disc`"", "--ms-root", "`"$ms`"", "--window", "--frames", "$Frames", "--title", "psp-soak")
+if ($System -eq "ps1") { $args1 = @("--disc", "`"$Disc`"", "--memcard-a", "`"$(Join-Path $WorkDir "card.mcd")`"", "--frames", "$Frames", "--title", "ps1-soak") }
+else { $args1 = @("--disc", "`"$Disc`"", "--ms-root", "`"$ms`"", "--window", "--frames", "$Frames", "--title", "psp-soak") }
 if ($MashLast -gt 0) { for ($f = $MashFirst; $f -le $MashLast; $f += $MashStep) { $args1 += @("--press", "${f}:${MashButton}:${MashHold}") } }
 if ($PressFile) { foreach ($l in (Get-Content $PressFile)) { if ($l.Trim()) { $args1 += @("--press", $l.Trim()) } } }
 foreach ($kv in ($Env -split "," | ? { $_ })) { $k, $v = $kv -split "=", 2; Set-Item "Env:$k" $v }
@@ -51,6 +53,8 @@ try {
     if (-not $p.WaitForExit($limit * 1000)) { "FAIL: still running after $limit s"; Stop-Process -Id $p.Id -Force; exit 1 }
 }
 finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
-"exit code $($p.ExitCode), wall {0:N1} s" -f ((Get-Date) - $t0).TotalSeconds
-Get-Content $log | ? { $_ -match "^(ran |sound|window:|game thread:|slow game thread)" }
+$wall = ((Get-Date) - $t0).TotalSeconds
+"exit code $($p.ExitCode), wall {0:N1} s" -f $wall
+"cpu: {0:N0} % of one core ({1:N1} s of processor time; user {2:N1} s)" -f (100 * $p.TotalProcessorTime.TotalSeconds / $wall), $p.TotalProcessorTime.TotalSeconds, $p.UserProcessorTime.TotalSeconds
+Get-Content $log | ? { $_ -match "^(ran |sound|window:|game thread:|slow game thread|window closed|stopped after)" }
 exit $p.ExitCode
