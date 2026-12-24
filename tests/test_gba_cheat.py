@@ -315,3 +315,40 @@ def test_cheat_directive_of_a_session_file_applies_to_the_running_game(tmp_path)
         assert gc.Cheats(gc.SessionMemory(s)).gald == 300
     finally:
         s.close()
+
+
+def test_hurt_lowers_current_hp_and_tp_only_and_zero_hp_is_a_knock_out():
+    c = gc.Cheats(make_slot())
+    ch = c.char("cress")
+    ch.max_hp, ch.max_tp = 300, 100
+    gc.apply(c, "hurt cress 40 5".split())
+    assert (ch.hp, ch.max_hp, ch.tp, ch.max_tp, ch.status) == (40, 300, 5, 100, 0)
+    gc.apply(c, "hurt cress 0".split())  # TP stays
+    assert (ch.hp, ch.tp, ch.status & gc.KO) == (0, 5, gc.KO)
+    gc.apply(c, "hurt cress 9".split())  # alive again
+    assert (ch.hp, ch.status & gc.KO) == (9, 0)
+    for words in ("hurt cress 301", "hurt cress 5 101", "hurt cress", "hurt cress 1 2 3"):
+        with pytest.raises(ValueError):
+            gc.apply(c, words.split())
+    gc.apply(c, "heal cress".split())
+    assert (ch.hp, ch.tp) == (300, 100)
+
+
+def test_inventory_lists_the_nonzero_stacks_by_item_id():
+    c = gc.Cheats(make_slot())
+    for i in range(gc.ITEM_IDS):
+        c.give_item(i, 0)
+    c.give_item(119, 9)
+    c.give_item(118, 3)
+    c.give_item(401, 15)
+    c.give_item(0, 1)
+    assert c.inventory() == {0: 1, 118: 3, 119: 9, 401: 15}
+
+
+def test_field_position_and_map_are_read_from_the_game():
+    s = FakeSession()
+    s.set(gc.FIELD_POS, 2, 624)
+    s.set(gc.FIELD_POS + 2, 2, 832)
+    s.mem.update({gc.FIELD_MAP + i: i for i in range(16)})
+    assert gc.field_pos(s) == (624, 832)
+    assert gc.field_map(s) == bytes(range(16))

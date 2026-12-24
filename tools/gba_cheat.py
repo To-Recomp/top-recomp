@@ -23,6 +23,7 @@ A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same word
     equip WHO ID...              the equipment in the order of the Equip screen (weapon, body, shield, head, arm, accessory 1, accessory 2; 0 = none),
                                  ids as item names: 162 Long Sword .. 187 Excalibur, 208 Short Bow .. 219 Berserker Bow, 253 Leather Armor .. 264 Golden Armor
     heal [WHO]                   full HP/TP and no status (KO included) for WHO or the whole party
+    hurt WHO HP [TP]             current HP (and TP) only, the maximum stays; HP 0 knocks WHO out (status KO)
     world X Y | world PLACE     the world-map position (pixels) or a named one (`places`); only a save edit moves the player for real
 
 WHO is a name (`cress`, `mint`, `arche`, `claus` = Klarth, `chester`, `suzu`) or a party slot 0..7. Everything here was found by playing and
@@ -242,6 +243,15 @@ class Char:
         self.hp = self.max_hp
         self.tp = self.max_tp
 
+    def hurt(self, hp: int, tp: int | None = None) -> None:
+        """Current HP (and TP) below the maximum; 0 HP is a knock-out."""
+        if not 0 <= hp <= self.max_hp or (tp is not None and not 0 <= tp <= self.max_tp):
+            raise ValueError(f"HP 0..{self.max_hp}, TP 0..{self.max_tp}")
+        self.hp = hp
+        if tp is not None:
+            self.tp = tp
+        self.status = (self.status | KO) if hp == 0 else (self.status & ~KO)
+
     def __str__(self) -> str:
         ko = " KO" if self.status & KO else ""
         techs = " techs " + ",".join(TECHS.get(i, f"#{i}") for i in self.techs) if self.techs else ""
@@ -274,6 +284,11 @@ class Cheats:
         self._check_item(item_id)
         b = self.mem.read(ITEM_COUNTS + item_id // 2, 1)[0]
         return b >> 4 if item_id & 1 else b & 15
+
+    def inventory(self) -> dict[int, int]:
+        """{item id: count} of every item held (one read of the whole table)."""
+        raw = self.mem.read(ITEM_COUNTS, ITEM_IDS // 2)
+        return {2 * i + h: (b >> 4 * h) & 15 for i, b in enumerate(raw) for h in (0, 1) if (b >> 4 * h) & 15}
 
     def give_item(self, item_id: int, n: int = 1) -> None:
         self._check_item(item_id)
@@ -339,16 +354,32 @@ def apply(c: Cheats, words: list[str]) -> str:
         c.char(a[0]).equipment = [int(x, 0) for x in a[1:]]
     elif d == "heal" and len(a) <= 1:
         c.heal(a[0] if a else None)
+    elif d == "hurt" and len(a) in (2, 3):
+        c.char(a[0]).hurt(int(a[1], 0), int(a[2], 0) if len(a) == 3 else None)
     elif d == "world" and len(a) == 1 and a[0].lower() in PLACES:
         c.world = PLACES[a[0].lower()][0]
     elif d == "world" and len(a) == 2:
         c.world = (int(a[0], 0), int(a[1], 0))
     else:
-        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | skill WHO ID... | equip WHO ID... | stats WHO N | heal [WHO] | world X Y|PLACE)")
+        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | skill WHO ID... | equip WHO ID... | stats WHO N | heal [WHO] | hurt WHO HP [TP] | world X Y|PLACE)")
     return ""
 
 
 MODE_FIELD, MODE_WORLD, MODE_BATTLE = 0x0C, 0x0D, 0x0E
+
+# The field (towns, buildings, dungeons): the player's position as two u16 pixels (x, y) at FIELD_POS, 2 pixels a frame, the map's 16-byte
+# descriptor (exit table pointers; it differs for every building) at FIELD_MAP. A live poke of the position is overwritten again at once.
+FIELD_POS = IWRAM + 0x19E0
+FIELD_MAP = 0x02004F5C
+
+
+def field_pos(session) -> tuple[int, int]:
+    b = session.peek(FIELD_POS, 4)
+    return int.from_bytes(b[:2], "little"), int.from_bytes(b[2:], "little")
+
+
+def field_map(session) -> bytes:
+    return session.peek(FIELD_MAP, 16)
 
 # Random encounters (found with the engine's write watch, `watch` of the player's --repl, and the disassembly of the ROM):
 # a u16 countdown that every step of the field (16) or the world map (12) lowers; at 0 the game picks an enemy group from the table of the
