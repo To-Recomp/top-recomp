@@ -154,6 +154,7 @@ def test_a_translation_prepared_from_its_image_runs_from_the_same_image(tmp_path
     assert json.loads((data / "prepared.json").read_text())["profile"] == "gba-us-fan"
     execs = []
     monkeypatch.setattr(top.os, "execv", lambda exe, cmd: execs.append(cmd))
+    monkeypatch.setattr(top.subprocess, "run", lambda cmd, **kw: execs.append(cmd) or type("R", (), {"returncode": 0})())  # Windows
     assert top.cmd_run(args(file=str(image), data=str(data)), []) == 0
     assert execs and execs[0][1] == str(image.resolve())
     other = tmp_path / "retail.gba"
