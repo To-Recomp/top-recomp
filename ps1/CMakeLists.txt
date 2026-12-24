@@ -21,6 +21,14 @@ endif()
 add_subdirectory(${PS2RECOMP_DIR} ps2recomp EXCLUDE_FROM_ALL)
 add_subdirectory(${GENERATED_DIR} game)
 
+# The picture and the sound must not depend on the CPU the game code is compiled for: ps1rt carries -ffp-contract=off as a PUBLIC compile option, which reaches
+# the generated game code (its inline floating point operations) through the link below. An engine checkout without it would give a player whose output
+# differs from the others', so refuse it.
+get_target_property(PLAYER_FP_OPTIONS ps1rt INTERFACE_COMPILE_OPTIONS)
+if(NOT PLAYER_FP_OPTIONS MATCHES "ffp-contract=off")
+  message(FATAL_ERROR "ps1rt in ${PS2RECOMP_DIR} does not compile with -ffp-contract=off: use a ps2recomp checkout of this release (docs/adr/0008 of ps2recomp)")
+endif()
+
 add_executable(top_ps1 src/main.cpp)
 target_include_directories(top_ps1 PRIVATE ${GENERATED_DIR})
 target_link_libraries(top_ps1 PRIVATE game_recomp ps1rt_runner)
