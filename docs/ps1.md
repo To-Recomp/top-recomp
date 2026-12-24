@@ -81,6 +81,11 @@ A file save state of generated code would have to hold the native call stack, wh
 - **Cheat, movies:** the disc holds five STR movies (the offsets and lengths in sectors sit in a table at `0x8004636c` of the executable: 0/19341, 19341/33037, 52378/6737, 59115/8259, 67374/5666). Poking the first pair before the opening movie plays the others; their sound against `ffmpeg -f psxstr` correlates at 0.98 to 0.999 in every window with a constant lag.
 - **Cheat, techniques:** in the English patch the learned-technique list of a character is the byte list at +0x40 of its 0x280-byte record (`0x80086ef8` Cless, `0x80087178` the second member); writing ids 1..24 fills the Abilities screen (Kogahazan, Shukiho, Majin Hienkyaku, ...) and the battle ring menu (Abilities, attack, guard, items) opens and shows the same screen from the HUD. Enemy technique effects (beam, additive-blend explosions) draw correctly.
 
+## Cheat recipes (scratch cards and RAM only)
+
+- **Map id.** `tools/ps1_savepatch.py SRC.mcd DST.mcd MAP_ID` writes the map as a 16-bit little-endian value at +0x11d8 and +0x1748 of the save block (it was one byte before, which reached maps 0..255 only). Ids 0..625 are maps; 626 and above load garbage, and the tool refuses them.
+- **Forcing a battle.** The encounter code at `0x8008ff00` calls the battle start `0x80092ce8`; the formation id is the halfword at `0x80087ad8` (and `0x80087ada`). Ids 1-51, 95, 103-105, 107 and 108 start a battle. In a session: `poke FRAME 0x80087ad8 ID 2` on a field map, then walk one step. The menu entry Save is enabled on maps where it is greyed by poking bit 1 of the byte at `0x80088727`.
+
 ## Not verified
 
 - A battle with the player choosing spells from the battle menu in the English patch (battles were fought with the default attack), a dungeon beyond the first forest field, and a save inside a town.
