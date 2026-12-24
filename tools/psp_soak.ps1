@@ -50,11 +50,17 @@ try {
         $null = [Nt]::NtResumeProcess($p.Handle)
     }
     $limit = [int]($Frames / 59.94 * 3 + 120)
-    if (-not $p.WaitForExit($limit * 1000)) { "FAIL: still running after $limit s"; Stop-Process -Id $p.Id -Force; exit 1 }
+    # one sample of the CPU clock (MHz, Win32_Processor) per second while the player runs: what the power management does to the cores
+    $mhz = New-Object System.Collections.Generic.List[double]
+    while (-not $p.WaitForExit(1000)) {
+        $mhz.Add([double](Get-CimInstance Win32_Processor | select -First 1).CurrentClockSpeed)
+        if (((Get-Date) - $t0).TotalSeconds -gt $limit) { "FAIL: still running after $limit s"; Stop-Process -Id $p.Id -Force; exit 1 }
+    }
 }
 finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
 $wall = ((Get-Date) - $t0).TotalSeconds
 "exit code $($p.ExitCode), wall {0:N1} s" -f $wall
 "cpu: {0:N0} % of one core ({1:N1} s of processor time; user {2:N1} s)" -f (100 * $p.TotalProcessorTime.TotalSeconds / $wall), $p.TotalProcessorTime.TotalSeconds, $p.UserProcessorTime.TotalSeconds
+if ($mhz.Count) { $m = $mhz | sort; "cpu clock: median {0:N0} MHz, lowest {1:N0}, highest {2:N0}; {3} of {4} samples below 2000 MHz" -f $m[[int]($m.Count / 2)], $m[0], $m[-1], @($m | ? { $_ -lt 2000 }).Count, $m.Count }
 Get-Content $log | ? { $_ -match "^(ran |sound|window:|game thread:|slow game thread|window closed|stopped after)" }
 exit $p.ExitCode
