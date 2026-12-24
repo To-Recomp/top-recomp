@@ -71,3 +71,9 @@ def test_ndx_debug_room_writes_target_the_next_map_and_the_debug_flag():
     s = Fake()
     pc.hold(s, pc.ndx_debug_room_writes(), 6, step=3)
     assert len(s.writes) == 4
+
+
+def test_a_cheat_that_patches_the_program_text_is_told_from_a_data_cheat():
+    assert pc.patches_code([(0x08804100, b"\x01\x00\x02\x24")])
+    assert pc.patches_code([(0x0894FFFE, b"\x00\x00\x00\x00")])  # straddles the end of the text
+    assert not pc.patches_code([(0x09088F20, b"\x01"), (0x090C546C, b"\x00\x00\x00\x00")])

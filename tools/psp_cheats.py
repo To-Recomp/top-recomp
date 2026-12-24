@@ -22,6 +22,11 @@ from __future__ import annotations
 
 import re
 import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from psp_session import patches_text  # noqa: E402
 
 FVE_STATE = 0x0905D328
 FVE_PARTY = (FVE_STATE + 0xB00, FVE_STATE + 0x11F0)
@@ -61,6 +66,12 @@ def parse_ppsspp_cheats(text: str) -> dict[str, list[tuple[int, bytes]]]:
             if width:
                 cur.append((0x08800000 + off, (val & ((1 << (8 * width)) - 1)).to_bytes(width, "little")))
     return out
+
+
+def patches_code(writes: list[tuple[int, bytes]]) -> bool:
+    """True when a cheat writes into the program text: generated code ignores that, so the cheat works only in a session started with
+    `--interpret` (`PspSession.poke` refuses it otherwise). Plain data cheats (items, flags, stats) work in both."""
+    return any(patches_text(addr, len(data)) for addr, data in writes)
 
 
 def hold(session, writes: list[tuple[int, bytes]], frames: int, step: int = 3) -> int:

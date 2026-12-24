@@ -20,16 +20,30 @@ import sys
 import tempfile
 
 RAM_BASE = 0x08000000
+# The module's program text (both games load it at 0x08804000; FVE's is 0x141b68 bytes). Generated code never reads these words: a poke there changes
+# nothing unless the player runs with `--interpret`. (Code a game loads later, such as the translation's julian.dat at 0x090c....,
+# runs in the interpreter and can be patched.)
+TEXT_START = 0x08804000
+TEXT_END = 0x08950000
 
 
 class SessionError(RuntimeError):
     pass
 
 
+class CodePatchError(SessionError):
+    """A poke into the program text of a player that runs generated code: it would be silently ignored."""
+
+
+def patches_text(addr: int, length: int) -> bool:
+    return addr < TEXT_END and addr + length > TEXT_START
+
+
 class PspSession:
     def __init__(self, exe: str, *args: str, env: dict | None = None, stderr=subprocess.DEVNULL):
         self.proc = subprocess.Popen([exe, *args, "--control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=stderr, text=True, bufsize=1, env={**os.environ, **(env or {})})
+        self.interpret = "--interpret" in args
         self.frame = 0
         self.presses: list[tuple[int, str, int]] = []  # (frame, buttons, hold) of every press, to replay the run with --press
         self.pokes: list[tuple[int, int, bytes]] = []  # (frame, address, bytes) of every poke, to replay with --poke
@@ -93,6 +107,10 @@ class PspSession:
         return int.from_bytes(self.peek(addr, 4), "little")
 
     def poke(self, addr: int, data: bytes) -> None:
+        """Writes guest memory. Into the program text it only works with `--interpret`; otherwise it raises CodePatchError (the generated code
+        would ignore it): cheats that patch code (walk through walls, Save Anywhere ...) need an interpreted session."""
+        if not self.interpret and patches_text(addr, len(data)):
+            raise CodePatchError(f"poke {addr:#x}: the program text is generated code here and ignores writes; start the player with --interpret")
         self._send(f"poke {addr:#x} {data.hex()}")
         self.pokes.append((self.frame, addr, bytes(data)))
 

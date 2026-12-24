@@ -48,6 +48,16 @@ def test_a_press_file_gives_press_arguments_and_rejects_nonsense(tmp_path):
             ps.press_file_args(f)
 
 
+def test_a_press_file_carries_pokes_of_data_not_of_code(tmp_path):
+    f = tmp_path / "p.press"
+    f.write_text("10:start:4\npoke 12:0x0908a0a4:01\n20:cross:2\n")
+    assert ps.press_file_args(f) == ["--press", "10:start:4", "--poke", "12:0x0908a0a4:01", "--press", "20:cross:2"]
+    for bad in ("poke 12:0x0908a0a4", "poke 12:0x0908a0a4:zz", "poke x:0x0908a0a4:01", "poke 12:0908a0a4:01", "poke 12:0x08804100:01"):  # the last is program text
+        f.write_text(bad + "\n")
+        with pytest.raises(ValueError):
+            ps.press_file_args(f)
+
+
 def test_mash_expands_to_press_arguments():
     assert ps.mash_args("100:300:100:circle") == ["--press", "100:circle:4", "--press", "200:circle:4", "--press", "300:circle:4"]
     assert ps.mash_args("5:5:1:cross+up:2") == ["--press", "5:cross+up:2"]

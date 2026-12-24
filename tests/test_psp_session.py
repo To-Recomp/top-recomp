@@ -90,3 +90,14 @@ def test_block_ring_and_the_blocks_only_one_scene_runs(player):
         b = s.ring(3)
         assert ps.only_in(a, b) == [0x08804018, 0x08804020] and ps.only_in(b, a) == []
         assert ps.entered_from(a, 0x08804018) == a[2] and ps.entered_from(a, 0x08804000) is None and ps.entered_from(a, 0x1) is None
+
+
+def test_a_poke_into_the_program_text_needs_the_interpreter(player):
+    # generated code never reads the program text: the write would be accepted and do nothing, so it is refused
+    with ps.PspSession(*player) as s:
+        with pytest.raises(ps.CodePatchError):
+            s.poke32(0x08804100, 0x24020001)
+        s.poke32(0x08000010, 1)  # data is fine
+        assert s.peek32(0x08000010) == 1
+    with ps.PspSession(*player, "--interpret") as s:
+        s.poke32(0x08804100, 0x24020001)
