@@ -70,6 +70,22 @@ def test_restore_goes_back_to_the_branch_it_was_taken_on_even_after_other_restor
     assert session.script() == "1 1\n"
 
 
+def test_pokes_are_recorded_with_the_frame_they_land_before_and_follow_restores_and_resets(session):
+    session.run(10, "none")
+    session.poke(0x03001524, 1, 2)  # before frame 11
+    session.snap("p")
+    session.run(5, "a")
+    session.poke(0x03001BF8, 0x30, 4)  # before frame 16
+    assert session.poke_args() == [
+        "--poke", "11:3001524:1", "--poke", "11:3001525:0",
+        "--poke", "16:3001bf8:30", "--poke", "16:3001bf9:0", "--poke", "16:3001bfa:0", "--poke", "16:3001bfb:0",
+    ]
+    session.restore("p")
+    assert session.poke_args() == ["--poke", "11:3001524:1", "--poke", "11:3001525:0"]
+    session.reset()
+    assert session.poke_args() == []
+
+
 def test_play_follows_an_input_script_like_the_headless_runner_and_stops_at_until(session, tmp_path):
     script = tmp_path / "in.txt"
     script.write_text("# comment\n5 1\n9 0\n20 8\n")

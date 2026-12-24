@@ -16,6 +16,12 @@ A CHEAT is `NAME ARGS...` (quote it as one argument: "gald 5000"), the same word
     exp WHO N                    experience still needed for the next level (1 = the next won battle levels WHO up)
     tech WHO ID...               the techniques WHO knows (ids as the Skill menu lists them: Cress 1 Demon Fang, 2 Swallow Dance, 3 Lightning Tiger
                                  Blade, 4 Sword Rain, 5 Tiger Blade; Chester 0x25 Hell Pyre, 0x26 Ice Fang, 0x27 Thunder Blitz); `tech WHO 0` clears
+    skill WHO ID...              the techniques on the four D-pad slots of the Skill screen (cast with direction + A in battle); ids as `tech`,
+                                 `skill WHO 0` empties them
+    stats WHO N                  the twelve battle-stat words (character +0x20..+0x3A: 68 at level 40 for Cress) set to N; which one is attack, defence,
+                                 ... is not decoded, but N = 500 turns 10-damage hits on a late boss into 400-damage hits
+    equip WHO ID...              the equipment in the order of the Equip screen (weapon, body, shield, head, arm, accessory 1, accessory 2; 0 = none),
+                                 ids as item names: 162 Long Sword .. 187 Excalibur, 208 Short Bow .. 219 Berserker Bow, 253 Leather Armor .. 264 Golden Armor
     heal [WHO]                   full HP/TP and no status (KO included) for WHO or the whole party
     world X Y | world PLACE     the world-map position (pixels) or a named one (`places`); only a save edit moves the player for real
 
@@ -53,6 +59,9 @@ ITEM_IDS = 402
 GALD = (IWRAM + 0xF94, IWRAM + 0x16CC)  # u32, kept twice
 WORLD = (IWRAM + 0x19E8, IWRAM + 0x19EC)  # u32 x, y in pixels
 KO = 0x08  # bit of the status byte at character +0x4A
+SKILL_SLOTS = 0x74  # character +0x74: the technique ids on the four D-pad slots of the Skill screen (0 = empty); found by diffing the record after assigning
+STAT_WORDS = (0x20, 0x22, 0x24, 0x26, 0x28, 0x2A, 0x2C, 0x32, 0x34, 0x36, 0x38, 0x3A)  # u16 fields that grow with level (found by diffing a level-1 and a level-40 record)
+EQUIP = 0x3C  # character +0x3C: seven u16 item ids, weapon, body, shield, head, arm, accessory 1 and 2 (Cress starts with 162 Long Sword, 253 Leather Armor)
 TECH_LIST = 0x50  # character +0x50: the techniques learned, one id byte each in the order learned, 0 ends the list (11 seen for Cress)
 # Names of the ids seen in the Skill menu (Cress 1.. ; Chester 0x25..): a level-up that teaches a technique appends its id.
 TECHS = {
@@ -182,6 +191,34 @@ class Char:
             raise ValueError("a technique id is 1..255 and a character holds at most 16")
         self.mem.write(self.base + TECH_LIST, bytes(ids).ljust(16, b"\0"))
 
+    def set_stats(self, v: int) -> None:
+        for off in STAT_WORDS:
+            self.put(off, 2, v)
+
+    @property
+    def equipment(self) -> list[int]:
+        return [self.u(EQUIP + 2 * i, 2) for i in range(7)]
+
+    @equipment.setter
+    def equipment(self, ids) -> None:
+        ids = [int(i) for i in ids]
+        if len(ids) > 7 or any(not 0 <= i < ITEM_IDS for i in ids):
+            raise ValueError(f"seven equipment slots, item ids 0..{ITEM_IDS - 1} (0 = none)")
+        for i, v in enumerate(ids):
+            self.put(EQUIP + 2 * i, 2, v)
+
+    @property
+    def slots(self) -> list[int]:
+        """The technique ids on the four D-pad slots (0 = empty)."""
+        return list(self.mem.read(self.base + SKILL_SLOTS, 4))
+
+    @slots.setter
+    def slots(self, ids) -> None:
+        ids = [int(i) for i in ids]
+        if len(ids) > 4 or any(not 0 <= i <= 255 for i in ids):
+            raise ValueError("a character has four D-pad slots, ids 0..255 (0 = empty)")
+        self.mem.write(self.base + SKILL_SLOTS, bytes(ids).ljust(4, b"\0"))
+
     @property
     def max_hp(self) -> int:
         return self.u(0x14, 2)
@@ -294,6 +331,12 @@ def apply(c: Cheats, words: list[str]) -> str:
             ch.tp = v
     elif d == "tech" and len(a) >= 2:
         c.char(a[0]).techs = [int(x, 0) for x in a[1:]]
+    elif d == "skill" and len(a) >= 2:
+        c.char(a[0]).slots = [int(x, 0) for x in a[1:]]
+    elif d == "stats" and len(a) == 2:
+        c.char(a[0]).set_stats(int(a[1], 0))
+    elif d == "equip" and len(a) >= 2:
+        c.char(a[0]).equipment = [int(x, 0) for x in a[1:]]
     elif d == "heal" and len(a) <= 1:
         c.heal(a[0] if a else None)
     elif d == "world" and len(a) == 1 and a[0].lower() in PLACES:
@@ -301,7 +344,7 @@ def apply(c: Cheats, words: list[str]) -> str:
     elif d == "world" and len(a) == 2:
         c.world = (int(a[0], 0), int(a[1], 0))
     else:
-        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | heal [WHO] | world X Y|PLACE)")
+        raise ValueError(f"cheat?  {' '.join(words)}  (gald N | item ID [N] | level WHO N | hp WHO N | tp WHO N | exp WHO N | tech WHO ID... | skill WHO ID... | equip WHO ID... | stats WHO N | heal [WHO] | world X Y|PLACE)")
     return ""
 
 

@@ -246,6 +246,43 @@ def test_techs_are_an_id_list_in_the_saved_window_and_show_in_the_report():
         gc.apply(c, ["tech", "cress", *map(str, range(1, 18))])
 
 
+def test_skill_slots_are_four_bytes_at_plus_0x74_of_the_record_in_the_saved_window():
+    mem = make_slot()
+    c = gc.Cheats(mem)
+    gc.apply(c, "skill chester 0x25 0x26".split())
+    assert c.char("chester").slots == [0x25, 0x26, 0, 0]
+    assert mem.data[0x378 + 0x74 + 0xA4 * 4 : 0x378 + 0x78 + 0xA4 * 4] == bytes([0x25, 0x26, 0, 0])
+    gc.apply(c, "skill chester 0".split())
+    assert c.char("chester").slots == [0, 0, 0, 0]
+    with pytest.raises(ValueError, match="four D-pad slots"):
+        gc.apply(c, "skill cress 1 2 3 4 5".split())
+
+
+def test_equipment_is_seven_item_ids_at_plus_0x3c_and_only_the_given_slots_change():
+    mem = make_slot()
+    c = gc.Cheats(mem)
+    gc.apply(c, "equip cress 0 0 0 0 0 0 0".split())
+    gc.apply(c, "equip cress 187 264".split())
+    assert c.char("cress").equipment == [187, 264, 0, 0, 0, 0, 0]
+    assert mem.data[0x378 + 0x3C : 0x378 + 0x3C + 4] == (187).to_bytes(2, "little") + (264).to_bytes(2, "little")
+    with pytest.raises(ValueError, match="seven equipment slots"):
+        gc.apply(c, ["equip", "cress", *["1"] * 8])
+    with pytest.raises(ValueError, match="item ids 0..401"):
+        gc.apply(c, "equip cress 402".split())
+
+
+def test_stats_sets_the_twelve_battle_stat_words_and_leaves_hp_and_equipment_alone():
+    mem = make_slot()
+    c = gc.Cheats(mem)
+    gc.apply(c, "equip cress 187 264".split())
+    gc.apply(c, "hp cress 500".split())
+    gc.apply(c, "stats cress 777".split())
+    ch = c.char("cress")
+    assert [ch.u(off, 2) for off in gc.STAT_WORDS] == [777] * 12
+    assert (ch.max_hp, ch.equipment[:2]) == (500, [187, 264])
+    assert c.char("chester").u(0x20, 2) != 777 or c.char("chester").u(0x3A, 2) != 777
+
+
 def test_start_battle_forces_the_countdown_and_replaces_the_group_before_the_battle_is_built():
     s = FakeEncounters()
     assert gc.start_battle(s, 40) == 40
