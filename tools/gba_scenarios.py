@@ -239,10 +239,265 @@ def saves(s):
     walk(s, 100_000, seed=2)
 
 
+# The City of Euclid, entered from the world map at (544, 1632) (Up). Level 1 party with HP and TP below the maximum, Chester knocked out.
+EUCLID = ["heal", "world 544 1632", "gald 3000", "hp cress 300", "hp chester 300", "tp cress 100", "tp chester 100", "hurt cress 40 5", "hurt chester 0 0"]
+# The doors of Euclid as routes: where the player stands (arriving from the world map or coming out of the previous building), the key runs that walk
+# him onto the door's trigger cell (found by exploring the town cell by cell, 8 pixels, from the game itself), then the key and frames that go in.
+ROUTES = {
+    "inn": ((368, 960), [("left", 8), ("up", 40), ("left", 8), ("up", 120), ("left", 8), ("up", 16), ("left", 8), ("up", 16), ("left", 40), ("down", 48),
+                         ("left", 32), ("down", 8), ("left", 16), ("down", 16), ("left", 16), ("up", 20)], ("up", 30)),
+    "tenbu": ((80, 704), [("right", 8), ("down", 8), ("right", 80), ("up", 72), ("right", 96), ("up", 32), ("right", 8), ("up", 8), ("right", 136),
+                          ("down", 184), ("left", 56), ("up", 16)], ("up", 24)),
+    "sacred knight": ((608, 848), [("left", 40), ("up", 84)], ("left", 30)),
+    "marrion": ((512, 704), [("right", 96), ("up", 104), ("left", 120), ("up", 44)], ("up", 40)),
+    "house": ((464, 432), [("down", 40), ("left", 8), ("down", 32), ("left", 96), ("down", 112), ("left", 8), ("down", 56), ("left", 72)], ("up", 40)),
+}
+
+
+def go(s, x, y, tol=1, steps=6000, chunk=10):
+    """Walk to (x, y) on the current map: towards the target one axis at a time, a seeded random side step when blocked. A step that leaves the
+    map (a door, the edge of the town) is taken back and not repeated from that spot. Within `tol` pixels of the target it returns the position."""
+    here, field = gc.field_map(s), mode(s)
+    rnd, stuck, bad = random.Random(x * 31 + y), 0, set()
+    for _ in range(steps):
+        px, py = gc.field_pos(s)
+        dx, dy = x - px, y - py
+        if abs(dx) <= tol and abs(dy) <= tol:
+            return px, py
+        want = [k for k, d in (("right" if dx > 0 else "left", dx), ("down" if dy > 0 else "up", dy)) if abs(d) > tol]
+        if stuck == 0:
+            key = rnd.choice(want) if len(want) > 1 and rnd.random() < 0.5 else want[0]
+            frames = min(chunk, max(1, abs(dx if key in ("left", "right") else dy) // 2))  # 2 pixels a frame: no overshoot near the target
+        else:
+            key, frames = rnd.choice(("up", "down", "left", "right")), rnd.choice((8, 16, 24))
+        cell = (px // 16, py // 16, key)
+        if cell in bad:
+            stuck = 2
+            continue
+        s.snap("go")
+        s.run(frames, key)
+        if mode(s) != field or gc.field_map(s) != here:
+            s.restore("go")
+            bad.add(cell)
+            stuck = 2
+        elif gc.field_pos(s) == (px, py):
+            stuck = min(stuck + 1, 5)
+        else:
+            stuck = 0 if rnd.random() < 0.7 else 1
+    raise RuntimeError(f"no way to ({x}, {y}) from {gc.field_pos(s)}")
+
+
+STEP = {"left": (-2, 0), "right": (2, 0), "up": (0, -2), "down": (0, 2)}
+
+
+def follow(s, start, runs):
+    """Walk the key runs (key, frames) from `start` to the absolute corner points they make, holding each key until its corner is reached: a villager in
+    the way or a stumble on a corner only delays the player, the route stays on the grid it was found on."""
+    x, y = start
+    for key, n in runs:
+        dx, dy = STEP[key]
+        x, y = x + dx * n, y + dy * n
+        idle = 0
+        while True:
+            px, py = gc.field_pos(s)
+            left = (x - px) * dx + (y - py) * dy  # pixels to go along the key's axis
+            if left <= 0:
+                break
+            s.run(min(4, max(1, left // 2)), key)
+            idle = idle + 1 if gc.field_pos(s) == (px, py) else 0
+            assert idle < 20, f"stuck at {gc.field_pos(s)} on the way to ({x}, {y})"
+
+
+def enter(s, door):
+    """Through the door of ROUTES: walk the route from where the player stands (checked) and press the key; the field map is another one afterwards."""
+    start, runs, (key, frames) = ROUTES[door]
+    here = gc.field_map(s)
+    assert gc.field_pos(s) == start, f"the {door} route starts at {start}, the player stands at {gc.field_pos(s)}"
+    follow(s, start, runs)
+    s.run(frames, key)
+    s.run(150, "none")
+    assert gc.field_map(s) != here and mode(s) == gc.MODE_FIELD, f"the {door} door did not open"
+
+
+def leave(s, waypoints, key="down", frames=60):
+    """Walk the waypoints of a building and out through its door; the field map is another one afterwards."""
+    here = gc.field_map(s)
+    for w in waypoints:
+        go(s, *w)
+    s.run(frames, key)
+    s.run(200, "none")
+    assert gc.field_map(s) != here and mode(s) == gc.MODE_FIELD, f"the way out did not lead out, the player stands at {gc.field_pos(s)}"
+
+
+def taps(s, n, keys="a", gap=70):
+    for _ in range(n):
+        s.tap(keys, PRESS, gap)
+
+
+def stock(c):
+    """Items and gald as a dict, the reference of `bought`."""
+    return {**c.inventory(), "gald": c.gald}
+
+
+def bought(c, what):
+    """Gald and items changed as `what` ({item id: change, 'gald': change}) says since the last call (or `stock`)."""
+    now = stock(c)
+    got = {k: now.get(k, 0) - SHOP["before"].get(k, 0) for k in what}
+    assert got == what, f"expected {what}, got {got}"
+    SHOP["before"] = now
+
+
+SHOP = {"before": {}}
+
+
+def inn(s, c):
+    """Euclid Inn: too little gald (the proprietor refuses), then 10 gald for a night: full HP and TP for everybody, the knocked-out Chester back on his feet."""
+    enter(s, "inn")
+    s.run(40, "up")
+    cress, chester = c.char("cress"), c.char("chester")
+    assert (cress.hp, cress.tp, chester.hp, chester.status & gc.KO) == (40, 5, 0, gc.KO)
+    c.gald = 5
+    taps(s, 4)  # Welcome, "more than a century", the question (10 Gald a night), Yes
+    assert c.gald == 5 and cress.hp == 40, "the night was sold for 5 gald"
+    s.run(100, "none")
+    c.gald = 10
+    taps(s, 5)  # the refusal closes, Welcome, century, the question, Yes
+    taps(s, 1)  # Good night!
+    s.run(900, "none")
+    assert c.gald == 0, f"the night cost {10 - c.gald} gald"
+    assert (cress.hp, cress.tp, chester.hp, chester.tp, chester.status) == (300, 100, 300, 100, 0), "the inn did not restore the party"
+    c.gald = 3000
+    leave(s, [(16, 192), (96, 250), (128, 330)], "down", 60)
+
+
+def tenbu(s, c):
+    """Tenbu (item shop): Buy 2 Apple Gel and an Orange Gel, Sell the Orange Gel back, the Equip screen."""
+    enter(s, "tenbu")
+    go(s, 160, 80)
+    s.run(30, "right")
+    SHOP["before"] = stock(c)
+    taps(s, 3, gap=60)  # greeting, "What can I do for you?" is the menu: Buy
+    for k in ("right", "right", "down", "right"):
+        s.tap(k, PRESS, 20)
+    taps(s, 2, gap=90)  # Is this OK? Yes
+    bought(c, {"gald": -320, 119: 2, 120: 1})
+    s.tap("right", PRESS, 30)  # Sell
+    taps(s, 1, gap=60)
+    for k in ("down", "right"):
+        s.tap(k, PRESS, 20)
+    taps(s, 2, gap=90)
+    bought(c, {"gald": 100, 120: -1})
+    s.tap("right", PRESS, 30)  # Equip: the screen opens, B leaves it
+    taps(s, 1, gap=60)
+    s.tap("b", PRESS, 40)
+    s.tap("b", PRESS, 40)
+    s.tap("b", PRESS, 60)  # the menu: B leaves the shop
+    taps(s, 1, gap=90)
+    leave(s, [(80, 190)], "down", 60)
+
+
+def sacred_knight(s, c):
+    """Sacred Knight, armor counter and weapon counter (the owner is asleep until Cress shouts): buy leather armor, a wooden shield and a saber, sell
+    armor and the saber, equip the shield."""
+    enter(s, "sacred knight")
+    for _ in range(2):
+        s.run(60, "up")
+    s.run(8, "left")
+    s.run(10, "up")
+    SHOP["before"] = stock(c)
+    taps(s, 3, gap=60)  # Welcome!, the menu, Buy
+    for k in ("right", "right", "down", "down", "right"):
+        s.tap(k, PRESS, 20)
+    taps(s, 2, gap=90)
+    bought(c, {"gald": -290, 253: 2, 276: 1})
+    s.tap("right", PRESS, 30)  # Sell: Apple Gel is the first entry, then Leather Armor
+    taps(s, 1, gap=60)
+    for k in ("down", "right"):
+        s.tap(k, PRESS, 20)
+    taps(s, 2, gap=90)
+    bought(c, {"gald": 60, 253: -1})
+    s.tap("right", PRESS, 30)  # Equip: Cress, the shield slot, the Wooden Shield
+    taps(s, 2, gap=60)
+    for _ in range(3):
+        s.tap("down", PRESS, 20)
+    taps(s, 2, gap=90)
+    assert c.char("cress").equipment[2] == 276, c.char("cress").equipment
+    for _ in range(4):
+        s.tap("b", PRESS, 60)
+    taps(s, 1, gap=90)
+    for w in ((112, 144), (160, 96), (272, 96), (308, 144)):
+        go(s, *w)
+    s.run(30, "up")
+    SHOP["before"] = stock(c)
+    taps(s, 6)  # "Excuse me...", "...", "Excuuuuse me!!!", the owner wakes, "Oh, I'm sorry.", "zoning out"
+    taps(s, 3, gap=70)  # the menu, Buy, one Saber is added and asked for
+    taps(s, 1, gap=90)
+    bought(c, {"gald": -200, 163: 1})
+    s.tap("right", PRESS, 30)
+    taps(s, 1, gap=60)
+    for k in ("down", "down", "right"):
+        s.tap(k, PRESS, 20)
+    taps(s, 2, gap=90)
+    bought(c, {"gald": 100, 163: -1})
+    s.tap("b", PRESS, 200)  # the owner's farewell types out slowly: A before its end only completes the line
+    taps(s, 1, gap=90)
+    leave(s, [(80, 300)], "down", 80)
+
+
+def marrion(s, c):
+    """Marrion (food): the proprietor's scene on entering, Buy 2 cabbages and 3 seaweed, the Sell list (food is not in it)."""
+    enter(s, "marrion")
+    taps(s, 12, gap=80)
+    s.run(120, "none")
+    s.run(35, "up")
+    s.run(7, "left")
+    s.run(3, "up")
+    s.run(5, "none")
+    SHOP["before"] = stock(c)
+    taps(s, 3, gap=60)
+    for _ in range(7):
+        s.tap("down", PRESS, 15)
+    for k in ("right", "right", "up", "right", "right", "right"):
+        s.tap(k, PRESS, 15)
+    taps(s, 2, gap=90)
+    bought(c, {"gald": -128, 83: 2, 116: 3})
+    s.tap("right", PRESS, 30)  # Sell
+    taps(s, 1, gap=60)
+    s.tap("b", PRESS, 60)
+    s.tap("b", PRESS, 200)
+    taps(s, 1, gap=90)
+    leave(s, [(48, 160), (64, 206)], "down", 80)
+
+
+def house(s, c):
+    """A house of the town: the boy says something about traveling entertainers."""
+    enter(s, "house")
+    s.run(8, "left")
+    s.run(50, "up")
+    s.run(30, "left")
+    s.run(3, "left")
+    taps(s, 3, gap=80)
+    leave(s, [(128, 200)], "down", 30)
+
+
+def euclid(s):
+    """The City of Euclid: the inn after a lowered HP/TP and a knock-out (and with too little gald), the item shop Tenbu, the armor and weapon counters
+    of Sacred Knight, the food shop Marrion and a house: buying, selling, equipping. Then random play in the town."""
+    c = gc.Cheats(gc.SessionMemory(s))
+    assert mode(s) == gc.MODE_WORLD
+    s.tap("up", PRESS, 40)
+    s.run(200, "none")
+    assert mode(s) == gc.MODE_FIELD
+    for part in (inn, tenbu, sacred_knight, marrion, house):
+        part(s, c)
+    walk(s, 100_000, seed=7)
+
+
 SCENARIOS = {
     "boss": (STRONG, boss),
     "gameover": (WEAK, gameover),
     "saves": (["heal", "world 720 2448"], saves),
+    "euclid": (EUCLID, euclid),
 }
 
 
