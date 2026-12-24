@@ -2,11 +2,11 @@
 #
 #   powershell -File psp_soak.ps1 -Player top_psp.exe -Disc <image> -WorkDir <scratch> -Frames 3600 [-MashFirst 1700 -MashLast 3500 -MashStep 90 -MashButton circle]
 #              [-PressFile presses.txt (one FRAME:BUTTONS:HOLD per line, e.g. the --press arguments of a recorded session)]
-#              [-Stalls "12:2,24:3"] [-Label text]
+#              [-Stalls "12:2,24:3"] [-Label text] [-Env "PSPRT_GE_THREADS=0,PSPRT_PROFILE=1" (set for the player only)]
 #
 # Needs a desktop that draws windows: start it through win_console.ps1 over SSH. The player runs with --window --frames N (the SDL window and the
 # default audio device, WASAPI); -Stalls AT:FOR suspends the process (NtSuspendProcess) for FOR seconds AT seconds after the start, what a busy
-# host does to a player. Prints the summary the player writes on stderr ("ran ...", "sound: N underruns ...", "sound device: ...", "window: ...")
+# host does to a player. Prints the summary the player writes on stderr ("ran ...", "sound: N underruns ...", "sound device: ...", "window: ...", "game thread: ...", the video frames of the first underruns and slow frames)
 # and one JSON-like line. Only the started process is touched.
 param(
     [Parameter(Mandatory)][string]$Player,
@@ -16,7 +16,8 @@ param(
     [int]$MashFirst = 0, [int]$MashLast = 0, [int]$MashStep = 90, [string]$MashButton = "circle", [int]$MashHold = 4,
     [string]$PressFile = "",
     [string]$Stalls = "",
-    [string]$Label = "soak"
+    [string]$Label = "soak",
+    [string]$Env = ""
 )
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @"
@@ -32,6 +33,7 @@ $log = Join-Path $WorkDir "$Label.err"
 $args1 = @("--disc", "`"$Disc`"", "--ms-root", "`"$ms`"", "--window", "--frames", "$Frames", "--title", "psp-soak")
 if ($MashLast -gt 0) { for ($f = $MashFirst; $f -le $MashLast; $f += $MashStep) { $args1 += @("--press", "${f}:${MashButton}:${MashHold}") } }
 if ($PressFile) { foreach ($l in (Get-Content $PressFile)) { if ($l.Trim()) { $args1 += @("--press", $l.Trim()) } } }
+foreach ($kv in ($Env -split "," | ? { $_ })) { $k, $v = $kv -split "=", 2; Set-Item "Env:$k" $v }
 $p = Start-Process $Player -ArgumentList $args1 -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
 $null = $p.Handle
 $t0 = Get-Date
@@ -50,5 +52,5 @@ try {
 }
 finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
 "exit code $($p.ExitCode), wall {0:N1} s" -f ((Get-Date) - $t0).TotalSeconds
-Get-Content $log | ? { $_ -match "^(ran |sound|window:|game thread:)" }
+Get-Content $log | ? { $_ -match "^(ran |sound|window:|game thread:|slow game thread)" }
 exit $p.ExitCode

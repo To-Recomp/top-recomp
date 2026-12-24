@@ -30,6 +30,24 @@ def test_a_run_without_sound_counters_gives_none_of_them():
     assert "underruns" not in r and r["frames"] == 60
 
 
+def test_press_files_of_the_soak_routes_are_well_formed():
+    tools = Path(__file__).resolve().parents[1] / "tools"
+    for name in ("psp-soak-fve.press", "psp-soak-ndx.press"):
+        args = ps.press_file_args(tools / name)
+        assert len(args) > 100 and args[0] == "--press"
+        assert args[1].split(":")[0].isdigit()
+
+
+def test_a_press_file_gives_press_arguments_and_rejects_nonsense(tmp_path):
+    f = tmp_path / "p.press"
+    f.write_text("10:start:4\n\n20:cross+up:2\n")
+    assert ps.press_file_args(f) == ["--press", "10:start:4", "--press", "20:cross+up:2"]
+    for bad in ("10:start", "10:jump:4", "10:start:0", "x:start:4", "20:up:4\n10:up:4"):
+        f.write_text(bad + "\n")
+        with pytest.raises(ValueError):
+            ps.press_file_args(f)
+
+
 def test_mash_expands_to_press_arguments():
     assert ps.mash_args("100:300:100:circle") == ["--press", "100:circle:4", "--press", "200:circle:4", "--press", "300:circle:4"]
     assert ps.mash_args("5:5:1:cross+up:2") == ["--press", "5:cross+up:2"]
