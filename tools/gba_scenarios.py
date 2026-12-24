@@ -247,10 +247,10 @@ ROUTES = {
     "inn": ((368, 960), [("left", 8), ("up", 40), ("left", 8), ("up", 120), ("left", 8), ("up", 16), ("left", 8), ("up", 16), ("left", 40), ("down", 48),
                          ("left", 32), ("down", 8), ("left", 16), ("down", 16), ("left", 16), ("up", 20)], ("up", 30)),
     "tenbu": ((80, 704), [("right", 8), ("down", 8), ("right", 80), ("up", 72), ("right", 96), ("up", 32), ("right", 8), ("up", 8), ("right", 136),
-                          ("down", 184), ("left", 56), ("up", 20)], ("up", 24)),
+                          ("down", 184), ("left", 56), ("up", 16)], ("up", 24)),
     "sacred knight": ((608, 848), [("left", 40), ("up", 84)], ("left", 30)),
     "marrion": ((512, 704), [("right", 96), ("up", 104), ("left", 120), ("up", 44)], ("up", 40)),
-    "house": ((464, 480), [("left", 88), ("down", 32), ("left", 32), ("down", 64), ("left", 32), ("down", 120), ("left", 32), ("up", 12)], ("up", 40)),
+    "house": ((464, 432), [("down", 40), ("left", 8), ("down", 32), ("left", 96), ("down", 112), ("left", 8), ("down", 56), ("left", 72)], ("up", 40)),
 }
 
 
@@ -287,13 +287,33 @@ def go(s, x, y, tol=1, steps=6000, chunk=10):
     raise RuntimeError(f"no way to ({x}, {y}) from {gc.field_pos(s)}")
 
 
+STEP = {"left": (-2, 0), "right": (2, 0), "up": (0, -2), "down": (0, 2)}
+
+
+def follow(s, start, runs):
+    """Walk the key runs (key, frames) from `start` to the absolute corner points they make, holding each key until its corner is reached: a villager in
+    the way or a stumble on a corner only delays the player, the route stays on the grid it was found on."""
+    x, y = start
+    for key, n in runs:
+        dx, dy = STEP[key]
+        x, y = x + dx * n, y + dy * n
+        idle = 0
+        while True:
+            px, py = gc.field_pos(s)
+            left = (x - px) * dx + (y - py) * dy  # pixels to go along the key's axis
+            if left <= 0:
+                break
+            s.run(min(4, max(1, left // 2)), key)
+            idle = idle + 1 if gc.field_pos(s) == (px, py) else 0
+            assert idle < 20, f"stuck at {gc.field_pos(s)} on the way to ({x}, {y})"
+
+
 def enter(s, door):
     """Through the door of ROUTES: walk the route from where the player stands (checked) and press the key; the field map is another one afterwards."""
     start, runs, (key, frames) = ROUTES[door]
     here = gc.field_map(s)
     assert gc.field_pos(s) == start, f"the {door} route starts at {start}, the player stands at {gc.field_pos(s)}"
-    for k, n in runs:
-        s.run(n, k)
+    follow(s, start, runs)
     s.run(frames, key)
     s.run(150, "none")
     assert gc.field_map(s) != here and mode(s) == gc.MODE_FIELD, f"the {door} door did not open"
@@ -306,7 +326,7 @@ def leave(s, waypoints, key="down", frames=60):
         go(s, *w)
     s.run(frames, key)
     s.run(200, "none")
-    assert gc.field_map(s) != here and mode(s) == gc.MODE_FIELD, "the way out did not lead out"
+    assert gc.field_map(s) != here and mode(s) == gc.MODE_FIELD, f"the way out did not lead out, the player stands at {gc.field_pos(s)}"
 
 
 def taps(s, n, keys="a", gap=70):
@@ -446,7 +466,7 @@ def marrion(s, c):
     s.tap("b", PRESS, 60)
     s.tap("b", PRESS, 200)
     taps(s, 1, gap=90)
-    leave(s, [(48, 160), (64, 190)], "down", 80)
+    leave(s, [(48, 160), (64, 206)], "down", 80)
 
 
 def house(s, c):
@@ -457,7 +477,7 @@ def house(s, c):
     s.run(30, "left")
     s.run(3, "left")
     taps(s, 3, gap=80)
-    leave(s, [(96, 190)], "down", 120)
+    leave(s, [(128, 200)], "down", 30)
 
 
 def euclid(s):
@@ -470,7 +490,6 @@ def euclid(s):
     assert mode(s) == gc.MODE_FIELD
     for part in (inn, tenbu, sacred_knight, marrion, house):
         part(s, c)
-        print(f"  {part.__name__} done at frame {total_frames(s)}", flush=True)
     walk(s, 100_000, seed=7)
 
 

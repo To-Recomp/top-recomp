@@ -96,3 +96,22 @@ def test_go_says_where_it_started_when_the_target_cannot_be_reached():
     s = FakeTown()
     with pytest.raises(RuntimeError, match=r"no way to \(65, 50\) from"):
         sc.go(s, 65, 50, steps=300)
+
+
+class Stumbling(FakeTown):
+    """The first frame of every run is lost (a villager in the way): the key runs of a route fall short."""
+
+    def run(self, frames, keys=None):
+        super().run(frames - 1 if frames > 1 else frames, keys)
+
+
+def test_follow_holds_each_key_until_its_corner_even_when_frames_are_lost():
+    s = Stumbling()
+    sc.follow(s, (20, 50), [("down", 30), ("right", 30), ("up", 10)])
+    assert (s.x, s.y) == (80, 90)
+
+
+def test_follow_gives_up_with_the_position_when_a_wall_stays_in_the_way():
+    s = FakeTown()
+    with pytest.raises(AssertionError, match=r"stuck at \(58, 50\) on the way to \(100, 50\)"):
+        sc.follow(s, (20, 50), [("right", 40)])

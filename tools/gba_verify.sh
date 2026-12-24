@@ -63,6 +63,7 @@ scenario() { # name frames
 want boss && scenario boss 100000
 want gameover && scenario gameover 100000
 want saves && scenario saves 100000
+want euclid && scenario euclid 100000
 if [ "$ONLY" = all ]; then
 # --verify clones and hashes the whole machine per checked block: a few thousand frames at a dense sampling, whole scripts sparsely.
 for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "story 43924 4001 story.txt" "random-424242 20000 4001 random-424242.txt"; do
@@ -72,7 +73,7 @@ for spec in "newgame 3000 101 newgame.txt" "journey 38912 4001 journey.txt" "sto
     echo "$out" | grep -q ' 0 mismatches' || bad=1
 done
 fi
-for spec in "boss 100000 4001" "gameover 100000 4001" "saves 100000 4001"; do
+for spec in "boss 100000 4001" "gameover 100000 4001" "saves 100000 4001" "euclid 100000 4001"; do
     read -r name frames every <<< "$spec"
     want "$name" || continue
     read -ra args < "$HERE/gba-sc-$name.args"
