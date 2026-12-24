@@ -31,6 +31,9 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from psp_session import patches_text  # noqa: E402
+
 RAN = re.compile(r"ran ([0-9.]+) s, (\d+) frames \(([0-9.]+) frames per second\)")
 SOUND = re.compile(r"sound: (\d+) underruns, ([0-9.]+) ms of silence after the start, ([0-9.]+) ms dropped")
 DEVICE = re.compile(r"sound device: (\d+) callbacks of ([0-9.]+) ms, (\d+) late, longest gap ([0-9.]+) ms; queue ([0-9.]+) ms on average, "
@@ -76,12 +79,25 @@ BUTTONS = {"select", "start", "up", "right", "down", "left", "l", "r", "triangle
 
 def press_file_args(path: str | Path) -> list[str]:
     """The `--press` arguments of a press file: one `FRAME:BUTTONS:HOLD` per line (BUTTONS joined with `+`), blank lines ignored, frames never going back
-    (tools/psp-soak-fve.press and psp-soak-ndx.press are the routes of the soak runs: input only, nothing derived from a game)."""
+    (tools/psp-soak-fve.press and psp-soak-ndx.press are the routes of the soak runs: input only, nothing derived from a game).
+    `poke FRAME:0xADDR:HEXBYTES` lines become `--poke` arguments (a cheat held in the run; data only, generated code ignores writes to the program text)."""
     args: list[str] = []
     last = -1
     for n, line in enumerate(Path(path).read_text().splitlines(), 1):
         line = line.strip()
         if not line:
+            continue
+        if line.startswith("poke "):
+            q = line[5:].strip().split(":")
+            try:
+                ok = len(q) == 3 and q[0].isdigit() and int(q[1], 16) >= 0 and bytes.fromhex(q[2]) != b"" and q[1].lower().startswith("0x")
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError(f"{path}:{n}: bad poke {line!r}")
+            if patches_text(int(q[1], 16), len(q[2]) // 2):
+                raise ValueError(f"{path}:{n}: poke into the program text: generated code would ignore it")
+            args += ["--poke", line[5:].strip()]
             continue
         p = line.split(":")
         if len(p) != 3 or not p[0].isdigit() or not p[2].isdigit() or int(p[2]) <= 0 or not p[1] or not set(p[1].split("+")) <= BUTTONS:
