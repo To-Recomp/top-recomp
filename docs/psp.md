@@ -172,3 +172,35 @@ The post-battle black screen of earlier runs (a null object passed to the map lo
 - **Slow frames on the Windows machine: the CPU clock, not the rasteriser (ps2recomp PR 61).** Per-frame stage times (`PSPRT_PROFILE=1 PSPRT_PROFILE_FRAMES=file.csv`) of a Windows run against the same frames on Linux showed frames of 5 ms taking 30 ms, and the CPU clock sampled at 800 MHz to 3.9 GHz: a core that sleeps half of every video frame in the pacing wait is clocked down. The pacing wait now spins on Windows with 4 or more hardware threads (`PSPRT_SPIN_WAIT=0` turns it off). Same machine, FVE soak route, 21 000 frames, windowed, real sound device: before 205 to 449 frames over 16.7 ms (longest 26 to 41 ms), 0 to 5 underruns; after 0 frames over 16.7 ms, longest 16.4 ms, mean 3.8 ms, 0 underruns (one run each of the final code; not a median of three).
 - **Rasteriser (PR 61), output unchanged:** SIMD (SSE2) row kernel for the plain composite, division-free exact `mul255`, texel columns of scaled sprites once per sprite, stencil-test sprites and triangles without depth test/fog/logic op through the row compositor. FVE and NDX v1.2, 21 000 frames, picture hashes and WAV identical to main with 0, 2 and 4 worker threads and with `PSPRT_GE_SCALAR=1`. Linux per-frame cost, whole FVE route: sprites 1.61 to 0.96 ms, triangles 0.95 to 0.63 ms.
 - **Real prepare flow on Windows** (release layout from `scripts/package.sh`, embeddable Python, `top prepare --bootstrap-toolchain`, llvm-mingw clang): FVE prepared in 176 s with `-O3 -DNDEBUG -ffp-contract=off` on both the game code and `psprt`. LTO and `-march` were not evaluated.
+
+## Final verification pass: floating point exposure, Windows against Linux, generated code against the interpreter
+
+**Corrections first.** (1) The earlier statements that the Windows `.wav` "differs from Linux in 30 / 53 of millions of samples by 1 LSB (floating point: the C runtime's math library is not glibc's)" described a real defect: the ATRAC3plus window and gain tables, the GE's light and mip-level arithmetic and the VFPU's `sin`/`cos`/`exp2`/`log2` came from the C library, which rounds differently on Windows. They no longer do (ps2recomp PR 62, ADR 0008); the numbers below are byte-identical. (2) The PlayStation MDEC colour conversion (`ps1rt`) was never compiled with `-ffp-contract=off`: on a build for a CPU with FMA 16 of the 262 144 chroma pairs a macroblock can carry gave another colour. No shipped player was affected (the portable flows target baseline x86-64), but the exposure was real; fixed and tested.
+
+**Audit (ps2recomp PR 62).** Every float or double that reaches a picture, a sound or game state in `ps1rt` and `psprt`:
+
+| Where | Exposure | Now |
+| --- | --- | --- |
+| MDEC colour conversion, IDCT table | float products and sum (FMA); table from `cos` | products read from tables so no sum has a product to fuse with; literal IDCT table |
+| SPU, GPU, GTE, CD-ROM (`ps1rt`) | integer | unchanged; hashed by `ps1rt_test_fp_golden` |
+| GE rasteriser, lighting, fog, mip level | float (FMA), `pow`, `log2` | `-ffp-contract=off`; `detmath` instead of the C library |
+| VFPU, FPU ops (also inlined in the generated game code) | float (FMA), `sin cos exp2 log2 asin` | same |
+| ATRAC3plus (IMDCT, gain control, tones, polyphase filter, tables) | float (FMA), `sin cos exp2 pow` | same |
+| H.264, SAS, mixer, sceMpeg, PSMF | integer | unchanged; H.264 has fixed-hash streams |
+| Frame pacing, profile, runner | `double` of wall-clock times | no effect on output |
+
+`-ffp-contract=off` is a PUBLIC option of `ps1rt` and `psprt`, so it reaches the game code through `target_link_libraries`; `psp/CMakeLists.txt` and `ps1/CMakeLists.txt` here stop the configuration against an engine without it, and `-ffast-math` and friends in `CMAKE_CXX_FLAGS` stop the engine's. `top prepare` passes nothing extra: the flag comes from the engine target. Checked by configuring the game-code build against the generated FVE and PS1 code (Linux, gcc): the compile line of a game source carries `-O3 -ffp-contract=off`. Not covered: the PS2 runtime (`ps2rt`).
+
+The regression test is fixed hashes of synthetic work (`ps1rt_test_fp_golden`: every MDEC chroma pair, random MDEC streams, SPU voices with reverb; `psprt_test_fp_golden`: detmath, ATRAC3plus channel units, VFPU; the GE sweep `psprt_test_ge_golden`, the lighting sweep of `psprt_test_ge_raster`, the H.264 streams). ps2recomp CI runs the whole suite in a default build and with `-march=x86-64-v3 -mfma` (gcc and clang). With the contraction flag removed, the FMA build fails the ATRAC3plus, VFPU, GE and (with the old code) MDEC hashes; with it, all pass.
+
+**Windows against Linux, headless (`tools/hashlog.ps1`; picture hash of every frame and the `.wav`).** Windows 11 (i7-6700K, `ssh win`), two players per game: the one the real flow builds (release layout of `scripts/package.sh` with the python.org embeddable Python, `top prepare --bootstrap-toolchain`, llvm-mingw clang, SDL2 static; FVE 171 s, NDX v1.2 182 s) and a clang-cl cross build (xwin sysroot). Linux: the player of `top prepare` on Linux (gcc). Input: `tools/psp-soak-fve.press`, `tools/psp-soak-ndx.press` (title, name entries, opening battle, credits, prologue, Toltus) and `tools/ps1-soak.press` (retail PlayStation: movie skip, name entry, opening battle, credits, prologue, Toltus; no cheats, no pokes).
+
+| Game | Frames | Windows llvm-mingw | Windows clang-cl | Against Linux |
+| --- | --- | --- | --- | --- |
+| FVE | 4 000 and 21 000 | hash log and `.wav` | hash log and `.wav` | all 8 files identical (the 21 000-frame `.wav` is 61.8 MB) |
+| NDX v1.2 | 4 000 and 21 000 | same | same | identical |
+| PS1 retail | 4 000 and 22 000 | same, memory card included | same | identical |
+
+Nothing differed, so nothing was fixed in this part. The 4 000-frame logs are the whole run (frame 4 000 is the last line); the 21 000-frame runs are the replays.
+
+**Generated code against `--interpret`, after the performance work (`tools/psp_equal.py`, same press files, 21 000 frames each): FVE and NDX v1.2: 0 picture hashes differ, `.wav` byte-identical (61.8 MB each).** Both routes contain the opening battle against Dhaos. These are 21 000 frames, not the 151 530 and 184 627 of the earlier route, which was not kept as a file.
