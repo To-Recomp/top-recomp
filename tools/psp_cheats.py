@@ -35,6 +35,12 @@ FVE_SKILLS = {  # character id -> learned skill ids
     2: range(0x5B, 0x6D),
 }
 
+# Narikiri Dungeon X v1.2 (EN), debug room (the names are those of the cheat file of the release; the cells were checked by walking through a door):
+NDX_NEXT_MAP = 0x09089AAC       # halfword: the id of the map the next door loads; 5 = Debug Room
+NDX_DEBUG_ROOM_ID = 5
+NDX_FULL_DEBUG_MODE = 0x0908A0A4  # byte: 1 = Full Debug Mode (the game clears some flags itself: write it every few frames, see `hold`)
+# In the room: green MAP pads warp to a map, blue EVENT pads start an event, `L` opens STAGE / GROUP (a debug battle starter).
+
 
 def parse_ppsspp_cheats(text: str) -> dict[str, list[tuple[int, bytes]]]:
     """The writes of each cheat of a PPSSPP `.ini`: `_C0 name` then `_L 0xTAAAAAAA 0xVVVVVVVV` lines; T = 0 writes a byte, 1 a halfword, 2 a word at
@@ -83,3 +89,8 @@ def fve_unlock_all(session, hp: int = 999, tp: int = 500) -> None:
         session.poke(rec, struct.pack("<3H", hp, hp, hp))
         session.poke(rec + 6, struct.pack("<4H", tp, tp, tp, tp))
         session.poke(rec + 0x3C, bytes(skills))
+
+
+def ndx_debug_room_writes() -> list[tuple[int, bytes]]:
+    """The writes of "Next Map is Debug Room" and "Full Debug Mode" for `hold`: walk through any door while they are held and the Debug Room loads."""
+    return [(NDX_NEXT_MAP, struct.pack("<H", NDX_DEBUG_ROOM_ID)), (NDX_FULL_DEBUG_MODE, b"\x01")]

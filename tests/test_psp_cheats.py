@@ -64,3 +64,10 @@ def test_fve_unlock_all_fills_the_record_of_each_character():
     assert by_addr[mint + 0x3C] == bytes(range(0x5B, 0x6D))
     chester = pc.FVE_RECORDS + 4 * pc.FVE_RECORD_SIZE
     assert by_addr[chester + 0x3C][0] == 0x25
+
+
+def test_ndx_debug_room_writes_target_the_next_map_and_the_debug_flag():
+    assert pc.ndx_debug_room_writes() == [(0x09089AAC, b"\x05\x00"), (0x0908A0A4, b"\x01")]
+    s = Fake()
+    pc.hold(s, pc.ndx_debug_room_writes(), 6, step=3)
+    assert len(s.writes) == 4
