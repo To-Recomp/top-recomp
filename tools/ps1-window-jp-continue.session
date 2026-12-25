@@ -1,0 +1,14 @@
+# Retail disc: power cycle after ps1-window-jp-save.session. Title (start), Continue, the card's slot, the file, "load?" answers Yes by default;
+# then walk and fight in Toltus and its surroundings until frame 22000.
+mash 300 570 90 start 4
+press 1000 start 6
+press 1200 down 6
+press 1400 circle 6
+press 1800 circle 6
+press 2200 circle 6
+press 2600 circle 6
+random 23 3500 22000 37 up down left right up+right down+left circle circle cross
+shot 1150
+shot 2000
+shot 3300
+shot 21900

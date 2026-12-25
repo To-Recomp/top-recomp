@@ -1,0 +1,14 @@
+# Soak of the English patch (Absolute Zero v1) for tools/ps1_soak.py, started from a scratch card (tools/ps1_savepatch.py made it from a
+# save the game wrote, map 242 = a forest field): the title's Continue, then random pad input for the rest of the run
+# (walking, attacking, menus, saves, game overs). Frame numbers are of the English image: the preference screen answers cross, the movie
+# is skipped with start, Continue is the second entry of the title, and the dialogs of loading answer circle.
+press 3500 cross 6
+mash 3800 4300 100 start 6
+press 5000 start 6
+press 5400 down 6
+press 5600 circle 6
+press 6000 circle 6
+press 6400 circle 6
+press 6800 circle 6
+random 11 8000 400000 29 up down left right up+right down+left up+left down+right
+random 12 8010 400000 41 circle circle cross triangle square circle start

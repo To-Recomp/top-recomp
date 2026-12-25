@@ -89,3 +89,11 @@ def test_serve_request_sends_arguments_and_returns_console(tmp_path):
     srv.close()
     assert got == ["--press\n5:cross:6\n--frames\n10\n\n"]
     assert log.read_text() == "stopped after 10 frames\n"
+
+
+@pytest.mark.parametrize("name", ["ps1-soak-en", "ps1-window-en-save", "ps1-window-en-continue", "ps1-window-jp-save", "ps1-window-jp-continue"])
+def test_the_shipped_sessions_expand_to_presses_in_frame_order(name):
+    args = ps.expand((Path(ps.__file__).parent / f"{name}.session").read_text())
+    frames = [int(a.split(":")[0]) for a in args if not a.startswith("--")]
+    assert args.count("--press") > 10
+    assert frames[:3] == sorted(frames[:3])
