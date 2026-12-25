@@ -8,16 +8,11 @@ name: CI
 # The players depend on the engine repositories To-Recomp/snes-core and To-Recomp/nds-core (main), public, checked out next to
 # the repository (docs/product.md, "CI").
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   python:

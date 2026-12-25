@@ -1,8 +1,8 @@
 name: Release
 
 # Pushing a tag vX.Y.Z (or vX.Y.Z-rc.N, published as a pre-release) builds the archives the To-Recomp launcher installs
-# (Linux .tar.gz, Windows .zip) and creates the GitHub release itself with both and SHA256SUMS. A pull request that touches
-# the packaging builds them without publishing.
+# (Linux .tar.gz, Windows .zip) and creates the GitHub release itself with both and SHA256SUMS..
+# The tests of ci.yml (Linux and Windows) run first: nothing is published if they fail.
 #
 # What an archive holds (scripts/package.sh): the code to prepare the game on the player's machine, the prebuilt
 # interpreter-only players (generic: no ROM was configured, so no game byte is inside), the engine sources the build needs
@@ -19,26 +19,22 @@ on:
       version:
         description: "Label of the archives of this dry run (no tag, no release is created)"
         default: "0.0.0-dryrun"
-  pull_request:
-    paths:
-      - ".github/workflows/release.yml"
-      - "scripts/package.sh"
-      - "scripts/top*"
-      - "tools/top.py"
-      - "packaging/**"
 
 permissions:
   contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: false
 
 env:
   PYTHON_EMBED_VERSION: "3.12.10"
   PYTHON_EMBED_SHA256: "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 
 jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
   archive:
     name: archive (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
@@ -204,7 +200,7 @@ jobs:
   # Only a pushed tag publishes; the tag already exists (made from `convco version --bump`), this job never creates one.
   publish:
     if: github.ref_type == 'tag'
-    needs: assets
+    needs: [assets, tests]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
