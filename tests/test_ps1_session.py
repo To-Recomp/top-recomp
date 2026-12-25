@@ -27,6 +27,27 @@ def test_press_mash_poke_and_shot_expand_to_runner_arguments():
     ]
 
 
+def test_watch_directives_expand_to_runner_arguments():
+    text = """
+    watch 0x80138e2c
+    watch 0x800fe9c4 0x30 rw   # reads and writes of a row
+    watch 0x80088918 2 c
+    watchframes 100 200
+    watchmax 50
+    """
+    assert ps.expand(text) == [
+        "--watch", "0x80138e2c:4:w", "--watch", "0x800fe9c4:48:rw", "--watch", "0x80088918:2:c",
+        "--watch-frames", "100:200", "--watch-max", "50",
+    ]
+
+
+@pytest.mark.parametrize("line", ["watch", "watch 0x80000000 4 x", "watch 0x80000000 0", "watchframes 5"])
+def test_a_bad_watch_line_names_itself(line):
+    with pytest.raises(SystemExit) as e:
+        ps.expand(line)
+    assert line in str(e.value)
+
+
 def test_random_is_seeded_and_only_uses_the_given_buttons():
     a = ps.expand("random 7 0 200 20 up down cross+circle")
     assert a == ps.expand("random 7 0 200 20 up down cross+circle")
