@@ -257,4 +257,40 @@ Every line says whether a cheat was used. Confirmed by the owner: none. Headless
 - **FVE ougi (cheats: party, unlock all, mastery bytes).** The ougi are entries of the learned list (36 ids for Cless), greyed until both component techniques are mastered ("習得率 x% / y%" in the 特技 list). The mastery percent of Cless's skill id n is the byte at `G + 0x116b + n` (`G` = `0x0905d328`; found by poking each byte of the state and looking at the menu); setting 獅子戦吼 (7) and 秋沙雨 (4) to 100, then using each once in a battle gives "…をマスターした", and the ougi 獅子千裂破 (TP 28, "獅子戦吼と秋沙雨を組み合わせた奥義") shows "マスター / マスター" and can be put on a slot; `cross` on that slot cast it: banner 「獅子千裂破」, TP 508 to 480 (frames viewed).
 - **FVE battle voices (cheat as above).** 122 s recording of a forest battle, non-silent throughout (battle -13 to -15 dB RMS). Each action banner was matched with the 6 081 clips of `SV.PAK` (decoded with ffmpeg, normalised cross-correlation of 2-second windows): clips 180, 343 and 356 at correlation 0.60, 0.60 and 0.72, starting 8, 12 and 12 frames before the banner appears; other banners have no match above 0.5 (BGM and other characters mixed in). Not listened to.
 - **PPSSPP 2.0.2 reference (flatpak, X11 window, FVE; removed afterwards).** Title, name entry and the opening battle look the same as ours: same HP figures (2811, 1810, 765 ...), same background, the "© 1994-2006 NBGI" line is 2006 in both (read wrongly as 2005 at first on a downscaled picture). Battle audio over four 4 s windows: PPSSPP -12.6, -13.5, -11.4 dB RMS, ours -13.0, -13.8, -12.2, both peaking at 0 dBFS. Title audio: PPSSPP -21 to -24 dB, ours -19 dB (different position in the music; not comparable). Not compared: a field map, the picture of a battle after the opening one, NDX, GROUP 0. PPSSPP cannot read our saves: `psprt` writes `PARAM.TXT` and `SAVEDATA.BIN` but no `PARAM.SFO`.
-- **Not done:** the Windows window runs (FVE, NDX v1.2, fps, underruns, save and Continue): `psp_soak.ps1` only gained the `poke` lines.
+- **Not done:** the Windows window runs (FVE, NDX v1.2, fps, underruns, save and Continue): `psp_soak.ps1` only gained the `poke` lines (done in the Windows window pass below).
+
+## Windows window pass: release v0.1.3, save and Continue in a window (`PspWin`)
+
+Every line says whether a cheat was used. Confirmed by the owner: none. **No cheat in any run below.** Machine: Windows 11, i7-6700K, `ssh win`; nobody is signed in, so `tools/win_console.ps1` starts the runs on the Winlogon desktop (the window is real, captured from the screen with `CopyFromScreen`; the sound device is the real WASAPI one). Players: the v0.1.3 Windows archive, `top prepare --bootstrap-toolchain` (FVE 210 s, NDX v1.2 194 s) with the Windows archive's own Python and a fresh toolchain download; Linux: v0.1.3 Linux archive, `top prepare` (gcc). Images: FVE v1.02 and NDX English v1.2 from the library, copied to a scratch folder that is deleted. New routes (input only): `tools/psp-route-fve.press` (the soak route, then Chester's name, the walk to the south gate, Tristan, the 3D world map, field menu, Save: 27 600 frames) and `tools/psp-route-ndx.press` (same for NDX v1.2: 28 700 frames); `tools/psp-continue-fve.press` / `-ndx.press` (title, Continue, field menu). `psp_soak.ps1` gained `-ShotAt` (window captures), `-CloseAt` and `-PlayerArgs`.
+
+**Defect found and fixed (ps2recomp PR 81): scripted presses were lost in a window.** With the v0.1.3 player the first FVE window route reached the world map but the menu cursor was on カスタム (one `down` lost), no save was written (3 of 3 runs) and Continue showed a title with CONTINUE greyed. Cause: the SDL front end's thread wrote the keyboard state into the same cell (`pad_buttons`) the scripted `--press` were written to at each vblank, so a press was seen only when the game read the pad before the next poll. A Linux window run (SDL offscreen and dummy audio) against a headless run of the same route had its first different picture hash at frame 1704, four frames after the `start` that skips the opening movie (two window runs agree with each other). With the fix: window run = headless run, all 27 600 (FVE) and 28 700 (NDX) picture hashes, and the save is byte-identical. Consequence: **with the released v0.1.3 any press route that must hit a menu exactly (names, menu cursor, Save) does not replay in a window; tolerant mashing routes (the 21 000-frame soaks) do.** Keyboard play in a window was never affected.
+
+Windows window runs, Atlas power plan (the rows marked Balanced ran on the Balanced plan):
+
+| Player | Game | Run | frames per second | underruns (silence) | game-thread frames over 16.7 ms (longest) | CPU of one core | clock samples under 2 GHz |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| v0.1.3 as released | FVE route | 1 | 59.91 | 1 (24 ms) | 81 (52.0 ms) | 52 % | 51 of 225 |
+| | | 2 | 59.91 | 1 (24 ms) | 186 (47.8 ms) | 64 % | 28 of 225 |
+| | | 3 | 59.90 | 1 (47 ms) | 126 (88.7 ms) | not recorded | not recorded |
+| | | Balanced | 59.91 | 1 (1 ms) | 184 (48.6 ms) | not recorded | not recorded |
+| with PR 81 | FVE route | 1 | 59.90 | 1 (55 ms) | 119 (56.0 ms) | 54 % | 37 of 225 |
+| | | 2 | 59.90 | 1 (33 ms) | 148 (57.2 ms) | 52 % | 51 of 225 |
+| | | 3 | 59.90 | 1 (52 ms) | 138 (51.4 ms) | 54 % | 56 of 225 |
+| | | Balanced | 59.91 | 1 (24 ms) | 109 (47.8 ms) | 55 % | 55 of 225 |
+| with PR 81 | NDX v1.2 route | 1 | 59.90 | 1 (36 ms) | 360 (65.7 ms) | 56 % | 26 of 235 |
+| | | 2 | 59.91 | 1 (2 ms) | 330 (68.7 ms) | 58 % | 36 of 234 |
+| | | 3 | 59.91 | 1 (12 ms) | 340 (66.5 ms) | 57 % | 47 of 234 |
+| | | Balanced | 59.90 | 1 (36 ms) | 358 (67.1 ms) | 55 % | 31 of 234 |
+
+The first row group was run on the unfixed engine only for FVE (NDX with the unfixed player was not run: the defect is the same). Every run is real time (59.90 to 59.91 frames per second over 460 to 479 s), no sound dropped, one underrun of at most 55 ms at the start; 0.4 to 1.3 % of the frames take longer than a video frame (the sound queue absorbs them). Balanced: no difference outside the noise (the active plan is Atlas; it was set to Balanced for one run and set back to Atlas, which `powercfg` shows after every batch). The machine had other jobs (another agent's player runs and builds) between my runs: single machine states, not guarantees.
+
+| Game | Save written in the window (3 of 3 runs with PR 81) | Continue, window capture (frame viewed) | Headless Windows against headless Linux, same route |
+| --- | --- | --- | --- |
+| FVE | `ULJS00079-00`, `SAVEDATA.BIN` SHA-256 `073cf86e...`, identical in all runs, in headless Windows and Linux; the capture 6 s before the end shows the field menu with Save selected on the 3D world map, playtime 0:06 | **yes**: 5 000 frames, 83.7 s at 59.72 fps, window capture at 81 s: field menu, クレス / チェスター Lv 1, HP 144 and 137, playtime 0:07 (0:06 saved) | all 27 600 picture hashes equal, `.wav` equal (`d281c62d...`), save equal |
+| NDX v1.2 | `ULJS00293-P00`, `5292fe04...`, identical in all runs and in headless Windows and Linux; playtime 0:07 | **yes**: 4 500 frames, 75.3 s at 59.75 fps, capture at 70 s: field menu, Cless and Chester Lv 1, Gald 100, Play Time 0:07 | all 28 700 hashes equal, `.wav` equal (`657bf6f0...`), save equal |
+
+(The hash logs the Windows script writes have CRLF line ends; the frame lines are equal.) The Continue runs: FVE 54 % CPU, 1 underrun (53 ms), 78 slow game-thread frames; NDX 59 % CPU, 1 underrun (12 ms), 64 slow frames. Not run from the released player: Continue (a save is needed first).
+
+**Save in Toltus (NDX).** The note "Full Debug Mode makes Save selectable" is wrong for v1.2: with `0x0908A0A4` = 1 (debug text shows "Debug", the byte stays 1) the field menu in Toltus still shows Save greyed and `circle` on it does nothing (picture viewed, generated code). Save Anywhere is a code patch (`0x088B3614`, `0x088B3E8C`: interpreter only) and was not run in a window. The saves here are on the 3D world map, as in the earlier passes (Save works there in both games). In FVE the Save screen only flashes: the black fade is over in 60 frames and the menu returns; the file is the evidence.
+
+**Not done.** A Windows run with an unfixed NDX player; a keyboard-driven (SendInput) save in the window; a CPU other than the i7-6700K.

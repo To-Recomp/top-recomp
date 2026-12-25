@@ -38,6 +38,17 @@ def test_press_files_of_the_soak_routes_are_well_formed():
         assert args[1].split(":")[0].isdigit()
 
 
+def test_save_and_continue_routes_are_well_formed():
+    tools = Path(__file__).resolve().parents[1] / "tools"
+    for name in ("psp-route-fve.press", "psp-route-ndx.press"):  # new game to the world map and Save (the soak route, then more)
+        args = ps.press_file_args(tools / name)
+        soak = ps.press_file_args(tools / name.replace("route", "soak"))
+        assert args[: len(soak)] == soak and len(args) > len(soak) + 100
+    for name in ("psp-continue-fve.press", "psp-continue-ndx.press"):  # title, Continue, field menu
+        args = ps.press_file_args(tools / name)
+        assert 4 <= len(args) // 2 <= 10
+
+
 def test_a_press_file_gives_press_arguments_and_rejects_nonsense(tmp_path):
     f = tmp_path / "p.press"
     f.write_text("10:start:4\n\n20:cross+up:2\n")
