@@ -63,6 +63,17 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(cont[1000], 0x400)  # Down: Continue
             self.assertEqual(cont[1150], 0x80)
 
+    def test_sfc_sound_all_starts_every_song_once_and_steps_to_the_next(self):
+        ev = parse(sfc_scripts.taps(sfc_scripts.sound_all_events()))
+        plays = [f for f, m in ev if m == 0x80]
+        nexts = [f for f, m in ev if m == 0x10]
+        self.assertEqual(len(plays), sfc_scripts.SONGS)
+        self.assertEqual(len(nexts), sfc_scripts.SONGS)
+        for p, n in zip(plays, nexts):
+            self.assertEqual(n - p, sfc_scripts.SONG_FRAMES - 100)
+        self.assertEqual(plays[1] - plays[0], sfc_scripts.SONG_FRAMES)
+        self.assertGreater(nexts[-1] + 100, 295000)
+
     def test_gba_newgame_presses_start_once_on_the_title_screen(self):
         ev = parse(gba_scripts.taps(gba_scripts.newgame_events()))
         starts = [f for f, m in ev if m & 8]

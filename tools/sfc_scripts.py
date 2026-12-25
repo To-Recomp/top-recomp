@@ -6,6 +6,8 @@ usage: sfc_scripts.py OUT_DIR
 Writes (one `frame keys_hex` per line, a mask holds until the next line):
   newgame.txt   title -> name entry (random name) -> opening battle, then A taps (8000 frames)
   sound.txt     title -> Sound Mode (Down, Down, Start), a few songs, then random buttons without Start (6500 frames)
+  sound-all.txt title -> Sound Mode, then each of the 64 songs in turn (A starts the shown song, R shows the next) for
+                SONG_FRAMES frames each: 64 x 4600 + the prefix = 296 000 frames, the long soak of docs/sfc.md
   title.txt     no input: intro, title, attract demo (3000 frames)
   soak.txt      newgame, then seeded random buttons (Start included) every 20 frames to 120000 (long soak)
   random-<seed>.txt   seeded LCG button masks every 20 frames (any button, Start included)
@@ -29,6 +31,22 @@ def taps(events):
         ev[f] = ev.get(f, 0) | KEY[k]
         ev.setdefault(f + 4, 0)
     return "".join(f"{f} {m:x}\n" for f, m in sorted(ev.items()))
+
+
+SONGS = 64
+SONG_FRAMES = 4600
+SOUND_ENTRY = [(f, "START") for f in (850, 890, 930, 970, 1010)] + [(1100, "DOWN"), (1140, "DOWN"), (1180, "START")]
+
+
+def sound_all_events():
+    """Sound Mode entry, then per song: A at its first frame, R (next song) at its last 100 frames' start."""
+    ev = list(SOUND_ENTRY)
+    t = 1400
+    for _ in range(SONGS):
+        ev.append((t, "A"))
+        ev.append((t + SONG_FRAMES - 100, "R"))
+        t += SONG_FRAMES
+    return ev
 
 
 def lcg_script(seed, frames, first=1, allow_start=True):
@@ -79,6 +97,8 @@ def main():
         f.write(taps(cont))
     with open(os.path.join(out, "sound.txt"), "w") as f:
         f.write(prefix + lcg_script(777, 6000, 1250, allow_start=False))
+    with open(os.path.join(out, "sound-all.txt"), "w") as f:
+        f.write(taps(sound_all_events()))
     with open(os.path.join(out, "title.txt"), "w") as f:
         f.write("0 0\n")
     with open(os.path.join(out, "soak.txt"), "w") as f:
