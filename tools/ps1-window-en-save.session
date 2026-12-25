@@ -1,0 +1,29 @@
+# English patch (Absolute Zero v1) on the Windows window check (tools/ps1_window.ps1): start from a scratch card holding a save of the world map
+# (ps1_savepatch.py), Continue, walk left in the field, open the menu, Save into slot 2, then walk and fight until frame 22000.
+# Pictures (shot lines) land in the work directory. Frame numbers are of the English image (the preference screen answers right, circle in the window; cross alone did not; the movie is skipped with start).
+press 3300 right 10
+press 3450 circle 10
+press 3600 cross 10
+mash 3800 4300 100 start 6
+press 5000 start 6
+press 5400 down 6
+press 5600 circle 6
+press 6000 circle 6
+press 6400 circle 6
+press 6800 circle 6
+press 7600 left 200
+press 8400 triangle 6
+mash 8520 8840 40 down 4
+press 9100 circle 6
+press 9300 circle 6
+press 9500 down 6
+press 9700 circle 6
+press 9900 up 6
+press 10100 circle 6
+press 10400 circle 6
+random 21 11000 22000 37 up down left right up+right down+left circle circle cross
+shot 3000
+shot 7500
+shot 10000
+shot 10600
+shot 21900

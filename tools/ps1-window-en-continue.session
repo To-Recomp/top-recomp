@@ -1,0 +1,18 @@
+# English patch: power cycle after ps1-window-en-save.session. The title's Continue, slot 2 (the save of that session), the dialogs of loading
+# answer circle; then walk and fight until frame 22000.
+press 3300 right 10
+press 3450 circle 10
+press 3600 cross 10
+mash 3800 4300 100 start 6
+press 5000 start 6
+press 5400 down 6
+press 5600 circle 6
+press 6000 circle 6
+press 6200 down 6
+press 6400 circle 6
+press 6800 circle 6
+random 22 8000 22000 37 up down left right up+right down+left circle circle cross
+shot 3000
+shot 6300
+shot 7500
+shot 21900
