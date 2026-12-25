@@ -180,7 +180,7 @@ def test_field_scenario_main_writes_scripts_and_the_state(tmp_path, capsys):
 
 
 def test_every_scenario_name_has_a_function():
-    assert sorted(ss.SCENARIOS) == ["boss", "casters", "ending", "field", "inn", "party99", "save", "world"]
+    assert sorted(ss.SCENARIOS) == ["boss", "casters", "ending", "field", "inn", "party99", "save", "shop", "world"]
 
 
 def test_heal_party_refills_hp_from_max_hp_and_tp_of_all_four_slots(session):
@@ -239,3 +239,15 @@ def test_ending_sets_the_story_before_the_world_loads_steps_down_and_presses_a_u
 def test_ending_reports_a_staff_roll_that_never_starts(session, tmp_path):
     with pytest.raises(ss.SessionError, match="staff roll"):
         ss.scenario_ending(session, *prepared_scripts(tmp_path), max_presses=3)
+def test_add_item_uses_the_first_free_slot_marks_it_identified_and_stacks_on_a_second_call(session):
+    session.poke(ss.ITEM_IDS, 0xF2, 0x17)
+    session.poke(ss.ITEM_COUNTS, 2, 0x83)  # an apple gummy x2 and a Protect Ring x3 (bit 7 set on the ring)
+    session.add_item(ss.STONE_CHECK, 4)
+    assert list(session.peek(ss.ITEM_IDS, 3)) == [0xF2, 0x17, ss.STONE_CHECK]
+    assert list(session.peek(ss.ITEM_COUNTS, 3)) == [2, 0x83, 0x84]
+    session.add_item(ss.STONE_CHECK, 2)
+    assert list(session.peek(ss.ITEM_COUNTS, 3)) == [2, 0x83, 0x86], "the same item stacks instead of taking a second slot"
+    assert session.item_count(ss.STONE_CHECK) == 6
+    assert session.item_count(0x17) == 3, "the identified bit is not part of the count"
+    assert session.item_count(0xF2) == 2
+    assert session.item_count(0x01) == 0

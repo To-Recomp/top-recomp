@@ -11,7 +11,7 @@
         s.save_state("world.state")
 
     sfc_session.py scenario NAME --session BIN [ARGS...] --rom ROM --out DIR [--lock FILE]
-        NAME: field | world | casters | boss | party99 | inn | save | ending     (see `SCENARIOS`; each writes DIR/NAME.state and prints what it did)
+        NAME: field | world | casters | boss | party99 | inn | shop | save | ending     (see `SCENARIOS`; each writes DIR/NAME.state and prints what it did)
     sfc_session.py tour MAPS --session BIN [ARGS...] --rom ROM --out DIR [--lock FILE]
         MAPS: comma-separated hex map numbers; writes DIR/mapNNN.state and .png per map (warps from Toltus: cheat)
 
@@ -43,6 +43,12 @@ CRESS, MINT, ARCHE, CHESTER = 1, 2, 3, 4
 TECH_FLAGS = 0x7091   # Cress: one byte per technique 0..14, 1 = learned (set by the level-up routine from a table, see docs/sfc.md)
 SPELL_FLAGS = 0x7096  # slot i: 27 bytes at SPELL_FLAGS + 0x20 * i, 1 = learned (Mint, Arche)
 GALD = 0x14B3
+ITEM_IDS = 0x8969     # inventory: 160 slots, one byte item id per slot (ITEM_IDS + n) and one byte count (ITEM_COUNTS + n)
+ITEM_COUNTS = 0x8AA9  # count in bits 0-6; bit 7 = identified (without it an unknown weapon shows as "?SWORD"); the menu lists by category
+ITEM_SLOTS = 160
+STONE_CHECK = 0x27     # 阻止 accessory "石化を防止するお守り" (prevents petrification): equip in slot そのた2 of the equipment menu
+ITEMS = {0x16: "Emerald Ring", 0x17: "Protect Ring", 0x27: "Stone Check", 0xF1: "Panacea Bottle", 0xF2: "Apple Gummy",
+         0xF3: "Orange Gummy", 0xEE: "Flare Bottle"}   # ids seen (JP dump); the rest of the table was read through the item menu
 SAVE_FLAG = 0x137E    # bit 4: the menu may save (set on the world map)
 STEP_COUNTER = 0x143C  # steps to the next fight on the world map
 BATTLE_GROUP = 0x03C0  # word: enemy group of the fight being set up
@@ -205,6 +211,24 @@ class SfcSession:
         self.cmd(f"call {JOIN_MEMBER & 0xFFFFFF:x} x={self.record(slot):x}")
         self.poke(0x20, scratch)
 
+    def item_count(self, item: int) -> int:
+        """How many of item id `item` the party holds (0 = none)."""
+        ids = self.peek(ITEM_IDS, ITEM_SLOTS)
+        counts = self.peek(ITEM_COUNTS, ITEM_SLOTS)
+        return sum(c & 0x7F for i, c in zip(ids, counts) if c & 0x7F and i == item)
+
+    def add_item(self, item: int, count: int = 1):
+        """Cheat: put `count` of item id `item` into the first free inventory slot (identified), as a chest or a shop does."""
+        ids = self.peek(ITEM_IDS, ITEM_SLOTS)
+        counts = self.peek(ITEM_COUNTS, ITEM_SLOTS)
+        for n, (i, c) in enumerate(zip(ids, counts)):
+            if c & 0x7F and i == item:
+                self.poke(ITEM_COUNTS + n, 0x80 | min(99, (c & 0x7F) + count))
+                return
+        slot = next(n for n, c in enumerate(counts) if not c & 0x7F)
+        self.poke(ITEM_IDS + slot, item)
+        self.poke(ITEM_COUNTS + slot, 0x80 | count)
+
     def learn_all_techs(self, count: int = 15):
         """Cheat: Cress's learned-technique flags (the game sets them by level, see docs/sfc.md)."""
         self.poke(TECH_FLAGS, *([1] * count))
@@ -332,9 +356,11 @@ LEVEL_CAP_EXP = 0xF0_00_00  # EXP poked before a victory: every member reaches l
 def scenario_party99(s: SfcSession, out: str, scripts: str):
     scenario_casters(s, out, scripts)
     level_up_fight(s, LEVEL_CAP_EXP)
+    level_up_fight(s, LEVEL_CAP_EXP)  # a member far below the cap (Arche at 12) reaches it only on the second victory
     s.run(200)
     return ("world map, four members at level 99 (EXP poked, Mint and Arche from the join routine: cheats); with `fight(god=True)` "
-            "every boss group of BOSS_GROUPS can be fought to its end, except the Basilisk King, whose petrify beam wipes the party")
+            "every boss group of BOSS_GROUPS can be fought to its end, the Basilisk King included (`add_item(STONE_CHECK)` and the equipment menu "
+            "give the petrification guard)")
 
 
 def tour(s: SfcSession, out: str, scripts: str, maps, settle: int = 300):
@@ -362,6 +388,19 @@ def scenario_inn(s: SfcSession, out: str, scripts: str):
     s.hold("left", 30, 6)
     s.hold("up", 50, 6)
     return "the Euclid inn (map $01E) at the counter (cheat: warp); talk to the keeper with A, the night costs 10 gald and heals the party"
+
+
+def scenario_shop(s: SfcSession, out: str, scripts: str):
+    scenario_field(s, out, scripts)
+    s.hold("left", 10, 6)
+    s.warp(0x20, 8, 8, "up", settle=400)  # Euclid general store (雑貨屋『テンプ』)
+    s.run(120)
+    s.poke_int(GALD, 3000, 3)
+    s.hold("right", 60)
+    s.hold("up", 30)
+    s.talk_through(2, 60)  # "いらっしゃい。何にします?", then the menu: buy (かう), sell (うる), leave (みせをでる)
+    return ("Euclid general store (map $020) with the shop menu open (cheats: warp, gald poked to 3000); on the top row Right moves to sell (うる), "
+            "A opens the list, Right raises the quantity, A + A buy or sell, B goes back one level")
 
 
 def scenario_save(s: SfcSession, out: str, scripts: str):
@@ -398,7 +437,7 @@ def scenario_ending(s: SfcSession, out: str, scripts: str, max_presses: int = 12
 
 
 SCENARIOS = {"field": scenario_field, "world": scenario_world, "casters": scenario_casters, "boss": scenario_boss,
-             "party99": scenario_party99, "inn": scenario_inn, "save": scenario_save, "ending": scenario_ending}
+             "party99": scenario_party99, "inn": scenario_inn, "shop": scenario_shop, "save": scenario_save, "ending": scenario_ending}
 
 
 def main(argv=None):
