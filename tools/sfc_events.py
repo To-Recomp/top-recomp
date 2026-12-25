@@ -8,8 +8,10 @@ The game's script interpreter (`$C4:0000`) reads bytes at `$7E:BFA0 + Y` (Y in `
     command byte (>= $80 and != $FF: a delay prefix first); arguments follow; jump targets are words + `base`
     $04 jump   $05 call   $06 return   $07 if (then word, else word, conditions ... ff)   $FF end
 
-Command lengths are not fixed (operands have forms), so this tool asks the game: it calls each command's handler (`callrts`, data
-bank `$7E`) on a scratch copy of the machine and reads Y back. Needs a state in which the map is loaded; nothing is written to it.
+Command lengths are not fixed (operands have forms), so this tool asks the game: it calls each command's handler (data
+bank `$7E`) with the session's `probert`, which runs it on a throwaway copy of the machine, and reads Y back. Needs a state in which
+the map is loaded; the live machine is not touched (a handler started at a wrong offset reads I/O registers and writes wherever it
+likes), so it can be run on a session in the middle of play.
 
     sfc_events.py --session BIN [ARGS...] --rom ROM --state FILE events          # the entry table
     sfc_events.py ... path OFFSET [--event ID]                                   # commands leading from init (or an event) to OFFSET
@@ -131,23 +133,20 @@ class ScriptDecoder:
 
 def live_decoder(s: SfcSession, rom: bytes) -> ScriptDecoder:
     """Decoder for the script now in work RAM of the session `s` (`rom`: the ROM image, `$C0:0000` = offset 0). The game's own
-    parsing runs on checkpoints of the machine that are discarded again."""
+    parsing runs on throwaway copies of the machine (`probert`); `s` itself is never changed."""
     with tempfile.TemporaryDirectory() as d:
         dump = os.path.join(d, "wram")
         s.cmd(f"dump {dump}")
         with open(dump, "rb") as f:
             wram = f.read()
-    s.cmd("mark sfc_events")
     table = DISPATCH_TABLE - 0xC00000
     handlers = {op: DISPATCH_TABLE & 0xFF0000 | int.from_bytes(rom[table + 2 * op:table + 2 * op + 2], "little") for op in range(0x100)}
 
     def ends(addr: int, y: int) -> int:
         try:
-            reply = s.cmd(f"callrts {addr:x} y={y:x} p=0 b=7e")
+            reply = s.cmd(f"probert {addr:x} y={y:x} p=0 b=7e")
         except SessionError as e:
             raise Undecodable(str(e)) from e
-        finally:
-            s.cmd("back sfc_events")
         return int(re.search(r" y=([0-9a-f]+) ", reply)[1], 16)
 
     return ScriptDecoder(wram[SCRIPT_BASE:SCRIPT_BASE + 0x4000], handlers, ends)
