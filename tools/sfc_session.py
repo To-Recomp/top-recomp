@@ -11,7 +11,7 @@
         s.save_state("world.state")
 
     sfc_session.py scenario NAME --session BIN [ARGS...] --rom ROM --out DIR [--lock FILE]
-        NAME: field | world | casters | boss | party99 | inn | save     (see `SCENARIOS`; each writes DIR/NAME.state and prints what it did)
+        NAME: field | world | casters | boss | party99 | inn | save | ending     (see `SCENARIOS`; each writes DIR/NAME.state and prints what it did)
     sfc_session.py tour MAPS --session BIN [ARGS...] --rom ROM --out DIR [--lock FILE]
         MAPS: comma-separated hex map numbers; writes DIR/mapNNN.state and .png per map (warps from Toltus: cheat)
 
@@ -47,6 +47,9 @@ SAVE_FLAG = 0x137E    # bit 4: the menu may save (set on the world map)
 STEP_COUNTER = 0x143C  # steps to the next fight on the world map
 BATTLE_GROUP = 0x03C0  # word: enemy group of the fight being set up
 MAP_DOOR = 0x21A1     # map word, then (at +3, +4) the destination tile x and y: the door object's target
+ERA = 0x14A5          # word: the world-map variant ($0400 present, $0401 ruined, ...) the world script's init branches on
+STORY_FLAGS = 0x14C3  # bit array: flag n is bit n % 8 of the byte at STORY_FLAGS + n // 8 (script ops $31 set, $32 clear, $33 test)
+STAGE_VARS = 0x9D4B   # byte variables the event scripts index (variable i at STAGE_VARS + i; the scripts' `80 ii` operands)
 # --- ROM (`$C0:0000` = file offset 0) ------------------------------------------------------------------------------------------
 JOIN_MEMBER = 0xC8898F   # JSL: X = record address, direct page byte $20 = character id; fills the record with that member's data
 ENCOUNTER_GROUP_SET = 0xCA8869  # world-map encounter: the group word has just been stored to BATTLE_GROUP, the fight is about to start
@@ -210,9 +213,10 @@ class SfcSession:
         self.poke(SPELL_FLAGS + 0x20 * slot, *([1] * count))
 
     # ---- maps and fights -------------------------------------------------------------------------------------------------------
-    def warp(self, map_no: int, x: int = 8, y: int = 8, door_key: str = "up", settle: int = 300, tries: int = 80):
+    def warp(self, map_no: int, x: int = 8, y: int = 8, door_key: str = "up", settle: int = 300, tries: int = 80, pokes=()):
         """Cheat: walk (holding `door_key`) onto a door of the current map, and when the game fills the door object's target, put
-        `map_no` and the tile `x`,`y` there. Maps $000-$3FF are places, $400-$403 the world map."""
+        `map_no` and the tile `x`,`y` there. Maps $000-$3FF are places, $400-$403 the world map. `pokes`: (address, byte...) written
+        together with the target, before the new map's own entry script runs."""
         before = self.peek(MAP_DOOR, 5)
         for _ in range(tries):
             self.cmd(f"seq {door_key}.4")
@@ -222,6 +226,8 @@ class SfcSession:
             raise SessionError("no door was reached: stand next to one first")
         self.poke(MAP_DOOR, map_no & 255, map_no >> 8)
         self.poke(MAP_DOOR + 3, x, y)
+        for addr, *values in pokes:
+            self.poke(addr, *values)
         self.cmd(f"seq -.{settle}")
 
     def force_battle(self, group: int | None = None, key: str = "left", wait: int = 260, steps_budget: int = 700):
@@ -237,6 +243,22 @@ class SfcSession:
         else:
             self.cmd(f"seq {key}.80 -.{wait}")
         self.cmd("run 0 0")
+
+    # ---- story state -----------------------------------------------------------------------------------------------------------
+    def flag(self, n: int) -> bool:
+        return bool(self.peek(STORY_FLAGS + n // 8)[0] >> (n % 8) & 1)
+
+    def set_flag(self, n: int):
+        """Cheat: story flag `n` set, as the script op `31 00 nn` does it."""
+        self.poke(STORY_FLAGS + n // 8, self.peek(STORY_FLAGS + n // 8)[0] | 1 << (n % 8))
+
+    def set_var(self, i: int, value: int):
+        """Cheat: byte variable `i` of the event scripts."""
+        self.poke(STAGE_VARS + i, value)
+
+    def bg_mode(self) -> int:
+        """BG mode of the screen now (7 = world map, 5 = the staff roll, 1 = fields and menus)."""
+        return int(self.cmd("ppu").split("bgmode=")[1][:2], 16)
 
     def heal_party(self):
         """Cheat: HP and TP of every member back to full (the fight keeps its own state otherwise)."""
@@ -347,8 +369,36 @@ def scenario_save(s: SfcSession, out: str, scripts: str):
     return "world map: the menu's Save is enabled there by the game itself (flag $137E bit 4, no poke); save with X, Right x3, Down, A, A, A"
 
 
+# The ending (docs/sfc.md): story flags and variables as the story leaves them before the last Yggdrasil scene.
+FLAG_YGGDRASIL_SEEN = 0xC0  # set by the script of map $002 (the Yggdrasil forest visited once): the world map's event 6 then enters map $003
+FLAG_TOLTUS_EVENT = 0x55    # set by Toltus event $89 (which sends the party on to map $012)
+VAR_YGGDRASIL_STAGE = 0x3C  # story stage of maps $002/$003: 3 is the last scene
+WORLD_RUINED = 0x401
+YGGDRASIL_TILE = (47, 153)  # world map, era $0401: stepping on it starts event 6
+
+
+def scenario_ending(s: SfcSession, out: str, scripts: str, max_presses: int = 120):
+    """From Toltus to the first frame of the staff roll. Cheats: the warp to the ruined world map, its era word, flags $C0 and $55 and
+    stage variable $3C. Played: the step onto the Yggdrasil tile, the scene in map $003 and the world-map scene after it (A presses
+    only), which end in the credits (BG mode 5)."""
+    scenario_field(s, out, scripts)
+    s.hold("left", 10, 6)
+    s.set_flag(FLAG_YGGDRASIL_SEEN)
+    s.set_flag(FLAG_TOLTUS_EVENT)
+    s.set_var(VAR_YGGDRASIL_STAGE, 3)
+    x, y = YGGDRASIL_TILE
+    s.warp(WORLD_RUINED, x, y - 1, "up", pokes=[(ERA, WORLD_RUINED & 255, WORLD_RUINED >> 8)])
+    s.hold("down", 16, 4)  # the step onto the tile (real input)
+    for _ in range(max_presses):
+        if s.bg_mode() == 5:
+            return ("first frame of the staff roll (BG mode 5): from the ruined world map one step onto the Yggdrasil tile, then the "
+                    "map $003 scene and the world-map scene by A presses; the warp, era word, flags $C0/$55 and variable $3C are cheats")
+        s.tap("a", 6, 94)
+    raise SessionError("the staff roll did not start")
+
+
 SCENARIOS = {"field": scenario_field, "world": scenario_world, "casters": scenario_casters, "boss": scenario_boss,
-             "party99": scenario_party99, "inn": scenario_inn, "save": scenario_save}
+             "party99": scenario_party99, "inn": scenario_inn, "save": scenario_save, "ending": scenario_ending}
 
 
 def main(argv=None):

@@ -17,6 +17,8 @@ mem = {}
 frame = 0
 door_after = 3          # the third `seq up` brings the door's target into the map word
 seq_up = 0
+presses = 0             # `seq a.` presses; the staff roll (BG mode 5) shows after `credits_after` of them
+credits_after = 7
 log = open(log_path, "a")
 def out(*lines):
     for l in lines:
@@ -36,6 +38,8 @@ for line in sys.stdin:
             mem[a + i] = int(v, 16)
     elif c in ("run", "seq"):
         frame += 4
+        if c == "seq" and t[1].startswith("a."):
+            presses += 1
         if c == "seq" and t[1].startswith("up."):
             seq_up += 1
             if seq_up == door_after:
@@ -46,6 +50,8 @@ for line in sys.stdin:
             continue
         mem[0x70000] = 1  # the routine ran
         out("returned after 12 instructions, a=0000 x=0000 y=0000 carry=0")
+    elif c == "ppu":
+        out(f"inidisp=0f bgmode={5 if presses >= credits_after else 7:02x} mosaic=00")
     elif c == "break":
         out("stopped at ca8869 in frame 7")
     elif c == "savestate":
@@ -174,7 +180,7 @@ def test_field_scenario_main_writes_scripts_and_the_state(tmp_path, capsys):
 
 
 def test_every_scenario_name_has_a_function():
-    assert sorted(ss.SCENARIOS) == ["boss", "casters", "field", "inn", "party99", "save", "world"]
+    assert sorted(ss.SCENARIOS) == ["boss", "casters", "ending", "field", "inn", "party99", "save", "world"]
 
 
 def test_heal_party_refills_hp_from_max_hp_and_tp_of_all_four_slots(session):
@@ -197,3 +203,39 @@ def test_tour_returns_to_the_marked_spot_before_the_warp_and_saves_a_state_per_m
     assert all(Path(p).exists() for p in paths)
     names = [c[0] for c in commands(session)]
     assert names.count("back") == 1 and names.index("mark") < names.index("back") < names.index("savestate")
+
+
+def test_story_flags_are_bits_of_the_flag_array_and_variables_are_bytes(session):
+    session.set_flag(0x55)
+    session.set_flag(0x56)
+    session.set_flag(0xC0)
+    session.set_var(0x3C, 3)
+    assert session.peek(ss.STORY_FLAGS + 0x0A)[0] == 0x60
+    assert session.peek(ss.STORY_FLAGS + 0x18)[0] == 0x01
+    assert session.flag(0x55) and session.flag(0xC0) and not session.flag(0x57)
+    assert session.peek(ss.STAGE_VARS + 0x3C)[0] == 3
+
+
+def prepared_scripts(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "field.txt").write_text("")
+    return str(tmp_path), str(tmp_path / "scripts")
+
+
+def test_ending_sets_the_story_before_the_world_loads_steps_down_and_presses_a_until_the_staff_roll(session, tmp_path):
+    what = ss.scenario_ending(session, *prepared_scripts(tmp_path))
+    cmds = commands(session)
+    settle = next(i for i, c in enumerate(cmds) if c[:2] == ["seq", "-.300"])
+    pokes = {c[1]: c[2:] for c in cmds[:settle] if c[0] == "poke"}
+    assert pokes["14a5"] == ["1", "4"], "era word: the world script's init reads it when the map loads"
+    assert pokes["14db"] == ["1"] and pokes["14cd"] == ["20"] and pokes["9d87"] == ["3"]
+    assert pokes["21a1"] == ["1", "4"] and pokes["21a4"] == ["2f", "98"], "ruined world map, one tile above the Yggdrasil tile"
+    step = next(i for i, c in enumerate(cmds) if c[:2] == ["seq", "down.16"])
+    assert step > settle, "the step onto the tile is input, after the map is up"
+    assert [c[1] for c in cmds[step:] if c[0] == "seq"].count("a.6") == 7, "stops at the first press that shows BG mode 5"
+    assert "staff roll" in what
+
+
+def test_ending_reports_a_staff_roll_that_never_starts(session, tmp_path):
+    with pytest.raises(ss.SessionError, match="staff roll"):
+        ss.scenario_ending(session, *prepared_scripts(tmp_path), max_presses=3)
