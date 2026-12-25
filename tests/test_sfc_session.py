@@ -174,4 +174,26 @@ def test_field_scenario_main_writes_scripts_and_the_state(tmp_path, capsys):
 
 
 def test_every_scenario_name_has_a_function():
-    assert sorted(ss.SCENARIOS) == ["boss", "casters", "field", "inn", "save", "world"]
+    assert sorted(ss.SCENARIOS) == ["boss", "casters", "field", "inn", "party99", "save", "world"]
+
+
+def test_heal_party_refills_hp_from_max_hp_and_tp_of_all_four_slots(session):
+    for i in range(4):
+        r = ss.SfcSession.record(i)
+        session.poke_int(r + ss.MAX_HP, 3000 + i, 2)
+        session.poke_int(r + ss.HP, 5, 2)
+    session.heal_party()
+    for i in range(4):
+        r = ss.SfcSession.record(i)
+        assert session.peek_int(r + ss.HP, 2) == 3000 + i
+        assert session.peek_int(r + ss.TP, 2) == 0x1FF
+
+
+def test_tour_returns_to_the_marked_spot_before_the_warp_and_saves_a_state_per_map(session, tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "field.txt").write_text("")
+    paths = ss.tour(session, str(tmp_path), str(tmp_path / "scripts"), [0x1E])
+    assert [Path(p).name for p in paths] == ["map01e.state"]
+    assert all(Path(p).exists() for p in paths)
+    names = [c[0] for c in commands(session)]
+    assert names.count("back") == 1 and names.index("mark") < names.index("back") < names.index("savestate")

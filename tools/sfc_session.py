@@ -11,7 +11,9 @@
         s.save_state("world.state")
 
     sfc_session.py scenario NAME --session BIN [ARGS...] --rom ROM --out DIR [--lock FILE]
-        NAME: field | world | casters | boss | inn | save     (see `SCENARIOS`; each writes DIR/NAME.state and prints what it did)
+        NAME: field | world | casters | boss | party99 | inn | save     (see `SCENARIOS`; each writes DIR/NAME.state and prints what it did)
+    sfc_session.py tour MAPS --session BIN [ARGS...] --rom ROM --out DIR [--lock FILE]
+        MAPS: comma-separated hex map numbers; writes DIR/mapNNN.state and .png per map (warps from Toltus: cheat)
 
 Everything here is a cheat or an observation of work RAM, not play: say so when reporting. Facts below (JP dump, `$7E` offsets) were
 found by diffing WRAM around menus, level-ups and recruits, and by `session`'s `watch`/`readers` on the code that touches them.
@@ -236,9 +238,19 @@ class SfcSession:
             self.cmd(f"seq {key}.80 -.{wait}")
         self.cmd("run 0 0")
 
-    def fight(self, rounds: int, attack: str = "right+a"):
-        """Mash the attack key for `rounds` x 12 frames (the party's other members play themselves)."""
+    def heal_party(self):
+        """Cheat: HP and TP of every member back to full (the fight keeps its own state otherwise)."""
+        for i in range(4):
+            r = self.record(i)
+            self.poke(r + HP, *self.peek(r + MAX_HP, 2))
+            self.poke(r + TP, 0xFF, 0x01)
+
+    def fight(self, rounds: int, attack: str = "right+a", god: bool = False):
+        """Mash the attack key for `rounds` x 12 frames (the party's other members play themselves); `god` heals the party
+        before every round (cheat)."""
         for _ in range(rounds):
+            if god:
+                self.heal_party()
             self.cmd(f"seq {attack}.4 right.8")
 
     def talk_through(self, presses: int, gap: int = 80):
@@ -292,6 +304,34 @@ def scenario_boss(s: SfcSession, out: str, scripts: str, group: int = 0x2F):
     return f"inside the boss fight group ${group:X} ({BOSS_GROUPS.get(group, '?')}) with a party at level 43 (EXP poked, cheat)"
 
 
+LEVEL_CAP_EXP = 0xF0_00_00  # EXP poked before a victory: every member reaches level 99 (HP 9999)
+
+
+def scenario_party99(s: SfcSession, out: str, scripts: str):
+    scenario_casters(s, out, scripts)
+    level_up_fight(s, LEVEL_CAP_EXP)
+    s.run(200)
+    return ("world map, four members at level 99 (EXP poked, Mint and Arche from the join routine: cheats); with `fight(god=True)` "
+            "every boss group of BOSS_GROUPS can be fought to its end, except the Basilisk King, whose petrify beam wipes the party")
+
+
+def tour(s: SfcSession, out: str, scripts: str, maps, settle: int = 300):
+    """Cheat: a save state and a picture inside each of `maps` (map numbers, see MAP_DOOR): the game runs the map's own entry
+    script, so cutscene maps play their scene. Returns the state paths."""
+    scenario_field(s, out, scripts)
+    s.hold("left", 10, 6)
+    s.cmd("mark tour_door")
+    paths = []
+    for m in maps:
+        s.cmd("back tour_door")
+        s.warp(m, 8, 8, "up", settle=settle)
+        path = os.path.join(out, f"map{m:03x}.state")
+        s.savestate(path)
+        s.shot(os.path.join(out, f"map{m:03x}.png"))
+        paths.append(path)
+    return paths
+
+
 def scenario_inn(s: SfcSession, out: str, scripts: str):
     scenario_field(s, out, scripts)
     s.hold("left", 10, 6)
@@ -308,13 +348,13 @@ def scenario_save(s: SfcSession, out: str, scripts: str):
 
 
 SCENARIOS = {"field": scenario_field, "world": scenario_world, "casters": scenario_casters, "boss": scenario_boss,
-             "inn": scenario_inn, "save": scenario_save}
+             "party99": scenario_party99, "inn": scenario_inn, "save": scenario_save}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=["scenario"])
-    ap.add_argument("name", choices=sorted(SCENARIOS))
+    ap.add_argument("what", choices=["scenario", "tour"])
+    ap.add_argument("name", help="scenario name (" + ", ".join(sorted(SCENARIOS)) + ") or, for `tour`, comma-separated map numbers (hex: 1E,22,3F)")
     ap.add_argument("--session", required=True, nargs="+", help="snes-core `session` example binary (and leading arguments)")
     ap.add_argument("--rom", required=True)
     ap.add_argument("--out", required=True, help="scratch directory (states are derived from the game: never commit)")
@@ -329,6 +369,11 @@ def main(argv=None):
     sfc_scripts.main()
     sys.argv = sfc_scripts_argv
     with SfcSession(args.session, args.rom, lock=args.lock) as s:
+        if args.what == "tour":
+            for p in tour(s, args.out, scripts, [int(m, 16) for m in args.name.split(",")]):
+                print(p)
+            s.release()
+            return
         what = SCENARIOS[args.name](s, args.out, scripts)
         path = os.path.join(args.out, f"{args.name}.state")
         s.savestate(path)
