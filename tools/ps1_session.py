@@ -23,6 +23,11 @@ A session file is text, one directive per line, `#` starts a comment:
     shot FRAME                               picture of FRAME as <out>/shot-<FRAME>.png
     ram FRAME                                the 2 MiB of main RAM at FRAME as <out>/ram-<FRAME>.bin (diff two of them to find a flag)
     peek ADDR [WORDS]                        print WORDS words (default 1) at ADDR once per frame
+    watch ADDR [LEN [MODE]]                  memory watchpoint on LEN bytes (default 4) of main RAM at ADDR: a console line per access with the frame, the
+                                             old and new value, ra, sp and (run with --interpret) the pc of the instruction. MODE is any of
+                                             r (loads), w (stores and DMA / kernel writes, the default), c (stores that change the bytes). Repeatable
+    watchframes FIRST LAST                   only watch from frame FIRST to LAST (default: all frames)
+    watchmax N                               print at most N watch lines (default 2000), then only count
 
 `run` writes the pictures (and, with --sheet, `sheet.png`), the console output (`console.log`) and, with --hash, the per-frame picture / audio
 hash log (`hash.log`; it renders every frame, which makes the run several times slower) to --out (default: a new directory under /tmp). It never writes next to the disc; memory cards are the caller's scratch files. Nothing it writes
@@ -83,6 +88,18 @@ def expand(text: str) -> list[str]:
                 args += ["--dump-ram-at", f"{int(rest[0])}:{{out}}/ram-{int(rest[0])}.bin"]
             elif op == "peek":
                 args += ["--peek", f"{int(rest[0], 0):#x}:{int(rest[1], 0) if len(rest) > 1 else 1}"]
+            elif op == "watch":
+                mode = rest[2] if len(rest) > 2 else "w"
+                if not mode or set(mode) - set("rwc"):
+                    raise ValueError(f"watch mode {mode!r} is not made of r, w, c")
+                length = int(rest[1], 0) if len(rest) > 1 else 4
+                if length < 1:
+                    raise ValueError("watch length")
+                args += ["--watch", f"{int(rest[0], 0):#x}:{length}:{mode}"]
+            elif op == "watchframes":
+                args += ["--watch-frames", f"{int(rest[0])}:{int(rest[1])}"]
+            elif op == "watchmax":
+                args += ["--watch-max", str(int(rest[0]))]
             else:
                 raise ValueError(f"unknown directive {op!r}")
         except (IndexError, ValueError) as e:
