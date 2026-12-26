@@ -41,6 +41,15 @@ On Windows use `scripts\top.cmd`; a release archive bundles its own Python, a ch
 
 Release archives (`top-recomp-<version>-linux|windows-x86_64`, with `SHA256SUMS`) hold the code to prepare the game, the prebuilt generic players and the docs, never game data. `docs/product.md` describes what is inside and why a PlayStation or PSP player must compile on your machine.
 
+One data folder holds **one** prepared game: preparing another release replaces the player, and `top run` then refuses the first image. To keep several playable side by side, give each its own folder, on both commands:
+
+```sh
+scripts/top prepare game.sfc --data ~/top/sfc && scripts/top run game.sfc --data ~/top/sfc
+scripts/top prepare game.cue --data ~/top/ps1 && scripts/top run game.cue --data ~/top/ps1
+```
+
+Saves live inside the data folder, so each release keeps its own.
+
 ### Controls
 
 | Platform | Keyboard | Gamepad |
@@ -71,8 +80,8 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 - All `alpha`: the stretch each row above names is what was seen working; past it nothing was checked. No release has been played to the ending.
 - **Windows**: the players and the PlayStation build were verified under wine and by cross-compilation, and the entry point (`top.ps1`, `top.cmd`) runs on a real Windows runner in CI; release v0.1.0 was then run on a real Windows 11 machine (SFC, GBA, PlayStation, PSP; see `docs/status.md`), on the sign-in screen with no gamepad attached. macOS is not built.
 - **Sound and controllers**: checked by capturing the audio output and by a virtual pad where the platform has them (`docs/`); no one has listened to or played the result for long. Treat feel, timing and audio quality as unverified.
-- **PSP**: the opening movie plays; the Full Voice Edition's voices are not checked; the first save point is after the first map, so save data is implemented but not exercised (`docs/psp.md`). Encrypted executables are never read.
-- **PlayStation**: the first walkable map is reached; the exit of Toltus on foot, player-driven battles, mini-games, CD-DA and XA voices are not verified (`docs/ps1.md`).
+- **PSP**: the opening movie plays; the Full Voice Edition's voices are not checked; save and Continue work from the world map south of Euclid, the first save point (Euclid sewers) has not been reached on this platform (`docs/psp.md`). Encrypted executables are never read.
+- **PlayStation**: seen past Toltus (world map, random battles, save and Continue); story bosses, mini-games, CD-DA and XA voices are not verified (`docs/ps1.md`).
 - **Game Boy Advance**: Flash saves are not implemented (the Europe dump uses EEPROM); code copied to RAM at run time (the mixer) always runs interpreted (`docs/gba.md`). Japan and USA have no lifted build.
 - **Super Famicom**: indirect-jump targets nobody seeded run interpreted; only the NTSC Japanese dump was exercised (`docs/sfc.md`).
 
