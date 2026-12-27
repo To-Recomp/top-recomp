@@ -26,6 +26,7 @@ set(TOREC_OVERLAY_UI ON CACHE BOOL "" FORCE)
 add_subdirectory(${TOREC_OVERLAY_DIR} overlay EXCLUDE_FROM_ALL)
 
 add_library(torec_player SHARED src/player.cpp)
+target_compile_definitions(torec_player PRIVATE TOREC_PLAYER_BUILD)
 target_include_directories(torec_player PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(torec_player PRIVATE torecomp_overlay)
 set_target_properties(torec_player PROPERTIES OUTPUT_NAME torec_player)

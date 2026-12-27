@@ -13,6 +13,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The library exports exactly these calls (the build defines TOREC_PLAYER_BUILD); the players look them up by name. */
+#if defined(TOREC_PLAYER_BUILD) && defined(_WIN32)
+#define TOREC_API __declspec(dllexport)
+#elif defined(TOREC_PLAYER_BUILD)
+#define TOREC_API __attribute__((visibility("default")))
+#else
+#define TOREC_API
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -62,21 +71,21 @@ typedef struct TorecPoll {
 typedef struct TorecPlayer TorecPlayer;
 
 /* NULL with a message in `error` when there is no window (no display, no OpenGL 3.3). */
-TorecPlayer* torec_player_open(const TorecPlayerConfig* config, char* error, size_t error_size);
-void torec_player_close(TorecPlayer* player);
+TOREC_API TorecPlayer* torec_player_open(const TorecPlayerConfig* config, char* error, size_t error_size);
+TOREC_API void torec_player_close(TorecPlayer* player);
 /* Serves the window's events and reads the devices. */
-void torec_player_poll(TorecPlayer* player, TorecPoll* out);
+TOREC_API void torec_player_poll(TorecPlayer* player, TorecPoll* out);
 /* Shows a picture of width x height pixels (0x00RRGGBB, rows from the top) with the overlay over it, and swaps. */
-void torec_player_present(TorecPlayer* player, const uint32_t* pixels, int32_t width, int32_t height);
+TOREC_API void torec_player_present(TorecPlayer* player, const uint32_t* pixels, int32_t width, int32_t height);
 /* Sound. The output named by audio/device (the system's default when empty or gone) is opened by torec_player_audio_open, paused, as
  * 32-bit float stereo at the device's own rate, which it returns (0: no sound output; the player plays without sound). Another call
  * closes the stream before it opens the next one, so that nothing runs the callback any more when it returns. torec_player_audio_start
  * then sets the callback and starts the stream: from SDL's audio thread, `callback(user, out, frames)` fills `out` with `frames`
  * stereo frames (interleaved L R). The stream ends with torec_player_close. */
 typedef void (*TorecAudioCallback)(void* user, float* out, int32_t frames);
-int32_t torec_player_audio_open(TorecPlayer* player);
-void torec_player_audio_start(TorecPlayer* player, TorecAudioCallback callback, void* user);
-uint32_t torec_player_abi(void);
+TOREC_API int32_t torec_player_audio_open(TorecPlayer* player);
+TOREC_API void torec_player_audio_start(TorecPlayer* player, TorecAudioCallback callback, void* user);
+TOREC_API uint32_t torec_player_abi(void);
 
 #ifdef __cplusplus
 }

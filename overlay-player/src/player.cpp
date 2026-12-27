@@ -21,12 +21,6 @@
 
 #include "torecomp/overlay/overlay.h"
 
-#ifdef _WIN32
-#define TOREC_EXPORT __declspec(dllexport)
-#else
-#define TOREC_EXPORT __attribute__((visibility("default")))
-#endif
-
 namespace ov = torecomp::overlay;
 
 namespace {
@@ -538,9 +532,9 @@ void TorecPlayer::shot(const std::string& path) {
 
 extern "C" {
 
-TOREC_EXPORT uint32_t torec_player_abi(void) { return TOREC_PLAYER_ABI; }
+uint32_t torec_player_abi(void) { return TOREC_PLAYER_ABI; }
 
-TOREC_EXPORT TorecPlayer* torec_player_open(const TorecPlayerConfig* config, char* error, size_t error_size) {
+TorecPlayer* torec_player_open(const TorecPlayerConfig* config, char* error, size_t error_size) {
     if (!config || config->abi != TOREC_PLAYER_ABI || config->width <= 0 || config->height <= 0) {
         set_error(error, error_size, "torec_player: wrong version of the interface");
         return nullptr;
@@ -619,7 +613,7 @@ TOREC_EXPORT TorecPlayer* torec_player_open(const TorecPlayerConfig* config, cha
     return p.release();
 }
 
-TOREC_EXPORT void torec_player_close(TorecPlayer* p) {
+void torec_player_close(TorecPlayer* p) {
     if (!p) return;
     if (p->audio) SDL_DestroyAudioStream(p->audio);  // before the callback's owner goes
     p->overlay.reset();  // before the context it draws with
@@ -632,7 +626,7 @@ TOREC_EXPORT void torec_player_close(TorecPlayer* p) {
     SDL_Quit();
 }
 
-TOREC_EXPORT void torec_player_poll(TorecPlayer* p, TorecPoll* out) {
+void torec_player_poll(TorecPlayer* p, TorecPoll* out) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) p->quit = true;
@@ -661,7 +655,7 @@ TOREC_EXPORT void torec_player_poll(TorecPlayer* p, TorecPoll* out) {
     out->actions = open || p->host->suspended() ? 0 : p->actions();
 }
 
-TOREC_EXPORT void torec_player_present(TorecPlayer* p, const uint32_t* pixels, int32_t w, int32_t h) {
+void torec_player_present(TorecPlayer* p, const uint32_t* pixels, int32_t w, int32_t h) {
     if (w <= 0 || h <= 0 || !pixels) return;
     p->drive();
     const Gl& gl = p->gl;
@@ -727,7 +721,7 @@ void SDLCALL audio_pull(void* userdata, SDL_AudioStream* stream, int additional_
 
 extern "C" {
 
-TOREC_EXPORT int32_t torec_player_audio_open(TorecPlayer* p) {
+int32_t torec_player_audio_open(TorecPlayer* p) {
     if (p->audio) {
         SDL_DestroyAudioStream(p->audio);  // waits for a callback in progress
         p->audio = nullptr;
@@ -762,7 +756,7 @@ TOREC_EXPORT int32_t torec_player_audio_open(TorecPlayer* p) {
     return spec.freq;
 }
 
-TOREC_EXPORT void torec_player_audio_start(TorecPlayer* p, TorecAudioCallback callback, void* user) {
+void torec_player_audio_start(TorecPlayer* p, TorecAudioCallback callback, void* user) {
     if (!p->audio) return;
     p->audio_callback = callback;
     p->audio_user = user;
