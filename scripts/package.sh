@@ -100,7 +100,7 @@ if [ -n "$pystandalone" ]; then
     [ -x "$root/runtime/python/bin/python3" ] || { echo "$pystandalone does not hold python/bin/python3" >&2; exit 1; }
     # Only the interpreter runs on the player's machine: drop headers, manuals, terminfo and the link-time name of libpython.
     rm -rf "$root/runtime/python/include" "$root/runtime/python/share" "$root/runtime/python/lib/pkgconfig"
-    find "$root/runtime/python/lib" -maxdepth 1 -type l -name 'libpython*.so' -delete
+    rm -f "$root"/runtime/python/lib/libpython*.so
 fi
 if [ -n "$sdl2" ]; then
     [ -f "$sdl2/lib/libSDL2.a" ] && [ -d "$sdl2/lib/cmake/SDL2" ] || { echo "$sdl2 is not the output of scripts/build-sdl2.sh" >&2; exit 1; }
