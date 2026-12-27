@@ -2,12 +2,12 @@
 """Checks the portable toolchain that `top prepare` downloads when it finds no working cmake and C++ compiler (llvm-mingw on Windows, Zig on
 Linux), and the executables it builds.
 
-    toolchain_check.py probe [--system] [--sdl2 DIR]
+    toolchain_check.py probe [--system] [--sdl3 DIR]
                                     download the pinned toolchain (unless it is in the cache), build a small C++17 program with it the way
                                     `top prepare` builds a player, run it with a bare PATH, check what it imports (Windows: DLLs; Linux:
                                     shared libraries, only the C library is allowed); --system uses the cmake and compiler of this machine
-                                    instead (Visual Studio: the /MT setting); --sdl2 DIR (Linux) then links tools/sdl_probe against the
-                                    SDL2 in DIR (scripts/build-sdl2.sh) and requires X11, Wayland and PulseAudio/PipeWire/ALSA drivers
+                                    instead (Visual Studio: the /MT setting); --sdl3 DIR (Linux) then links tools/sdl_probe against the
+                                    SDL3 in DIR (scripts/build-sdl3.sh) and requires X11, Wayland and PulseAudio/PipeWire/ALSA drivers
     toolchain_check.py imports EXE...
                                     Windows: list the DLLs EXE imports and fail when one is a C or C++ runtime that a player's machine
                                             may not have (vcruntime140, msvcp140, libc++, libgcc, libstdc++, libwinpthread)
@@ -119,7 +119,7 @@ def check_imports(exe: Path) -> list[str]:
     return bad
 
 
-def probe(system: bool, sdl2: Path | None) -> int:
+def probe(system: bool, sdl3: Path | None) -> int:
     if system:
         tc = top.select_toolchain()
         if tc.kind != "system":
@@ -150,9 +150,9 @@ def probe(system: bool, sdl2: Path | None) -> int:
         # Linux: the portable toolchain's player needs only the C library; the machine's own g++ links the machine's libstdc++, which is fine here.
         if top.WINDOWS and check_imports(exe) or not top.WINDOWS and not system and check_libraries(exe):
             return 1
-        if sdl2:
-            os.environ["TOP_SDL2_DIR"] = str(sdl2)
-            top.check_sdl2(tc, Path(tmp))
+        if sdl3:
+            os.environ["TOP_SDL3_DIR"] = str(sdl3.resolve())
+            top.check_sdl3(tc, Path(tmp))
         return 0
 
 
@@ -161,7 +161,7 @@ def main(argv: list[str]) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("probe")
     s.add_argument("--system", action="store_true")
-    s.add_argument("--sdl2", type=Path)
+    s.add_argument("--sdl3", type=Path)
     s = sub.add_parser("imports")
     s.add_argument("exe", nargs="+", type=Path)
     a = p.parse_args(argv)
@@ -173,7 +173,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         if a.cmd == "probe":
-            return probe(a.system, a.sdl2)
+            return probe(a.system, a.sdl3)
         return 1 if any([check_imports(e) for e in a.exe]) else 0
     except top.TopError as e:
         print(f"toolchain_check.py: {e}", file=sys.stderr)

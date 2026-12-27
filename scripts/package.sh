@@ -3,20 +3,26 @@
 # the docs. NEVER game data or generated code: only files tracked by git are taken (git archive), then the result is checked.
 #
 #   scripts/package.sh <linux|windows> <version> [--out DIR] [--players DIR] [--snes-core DIR] [--nds-core DIR]
-#                      [--ps2recomp DIR] [--python-embed ZIP] [--python-standalone TGZ] [--sdl2 DIR] [--player-lib DIR]
+#                      [--ps2recomp DIR] [--overlay DIR] [--imgui TGZ] [--nlohmann-json TXZ] [--python-embed ZIP] [--python-standalone TGZ]
+#                      [--sdl3 DIR | --sdl3-src TGZ] [--player-lib DIR]
 #
 #   --players DIR       holds top-sfc and top-gba (.exe on Windows), built WITHOUT a ROM (interpreter-only, any dump runs);
 #                       they go to bin/. Without it the archive has no bundled player and `top prepare` needs a Rust toolchain.
 #   --snes-core DIR, --nds-core DIR, --ps2recomp DIR
 #                       git checkouts of the engines, packed as engine/<name> (tracked files of HEAD; the Rust engines' tests are left out) so the
 #                       player's machine builds without any other download of ours. Their revisions go to engine/REVISIONS.
+#   --overlay DIR, --imgui TGZ, --nlohmann-json TXZ
+#                       the settings overlay of the PlayStation and PSP players (a git checkout of To-Recomp/overlay, packed as engine/overlay) and the
+#                       sources it builds with (the tarballs scripts/fetch-deps.sh downloads, unpacked to engine/imgui and engine/nlohmann_json): the
+#                       player's build downloads nothing. Without them the players are built without their in-game menu.
 #   --python-embed ZIP  Windows: the python.org embeddable zip, unpacked to runtime/python (top.ps1 uses it first, so the
 #                       player needs no Python of their own).
 #   --python-standalone TGZ
 #                       Linux: the python-build-standalone `install_only_stripped` tarball (its top folder is `python/`), unpacked to
 #                       runtime/python (scripts/top uses it first, so the player needs no Python of their own).
-#   --sdl2 DIR          Linux: the output of scripts/build-sdl2.sh, packed as sdl2/ (static SDL2 for the PlayStation and PSP players that
-#                       `top prepare` builds; every window and sound library is loaded at run time).
+#   --sdl3 DIR          Linux: the output of scripts/build-sdl3.sh, packed as sdl3/ (static SDL3 for the PlayStation and PSP players that
+#                       `top prepare` builds; every window, sound and graphics library is loaded at run time).
+#   --sdl3-src TGZ      Windows: the SDL3 source tarball scripts/fetch-deps.sh downloads, unpacked to sdl3-src/ (the player's build compiles it static).
 #   --player-lib DIR    the output of scripts/build-overlay-player.sh (torec_player and LICENSES/), packed as playerlib/: the SFC and GBA players
 #                       (prebuilt and built on the player's machine) load it at run time for their window and the settings overlay.
 #
@@ -27,7 +33,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 os="${1:?usage: package.sh <linux|windows> <version> [options]}"
 version="${2:?usage: package.sh <linux|windows> <version> [options]}"
 shift 2
-out="$PWD/dist" players="" snes="" nds="" ps2="" pyembed="" pystandalone="" sdl2="" playerlib=""
+out="$PWD/dist" players="" snes="" nds="" ps2="" overlay="" imgui="" json="" pyembed="" pystandalone="" sdl3="" sdl3src="" playerlib=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) out="$(mkdir -p "$2" && cd "$2" && pwd)"; shift 2 ;;
@@ -37,7 +43,11 @@ while [ $# -gt 0 ]; do
         --ps2recomp) ps2="$2"; shift 2 ;;
         --python-embed) pyembed="$2"; shift 2 ;;
         --python-standalone) pystandalone="$2"; shift 2 ;;
-        --sdl2) sdl2="$2"; shift 2 ;;
+        --overlay) overlay="$2"; shift 2 ;;
+        --imgui) imgui="$2"; shift 2 ;;
+        --nlohmann-json) json="$2"; shift 2 ;;
+        --sdl3) sdl3="$2"; shift 2 ;;
+        --sdl3-src) sdl3src="$2"; shift 2 ;;
         --player-lib) playerlib="$2"; shift 2 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
@@ -83,6 +93,24 @@ pack_engine() { # name dir [pathspec to leave out]
 pack_engine snes-core "$snes" tests
 pack_engine nds-core "$nds" tests
 pack_engine ps2recomp "$ps2"   # its CMakeLists names its tests: they stay
+pack_engine overlay "$overlay" tests
+# The sources the overlay builds with, as the player's CMake takes them (FETCHCONTENT_SOURCE_DIR_*): never downloaded on the player's machine.
+if [ -n "$imgui" ]; then
+    mkdir -p "$root/engine/imgui"
+    tar -xzf "$imgui" --strip-components=1 -C "$root/engine/imgui" --exclude='*/examples' --exclude='*/docs' --exclude='*/.github'
+    [ -f "$root/engine/imgui/imgui.cpp" ] || { echo "$imgui is not a Dear ImGui source tarball" >&2; exit 1; }
+    echo "imgui $(tar -tzf "$imgui" | head -1 | cut -d/ -f1)" >> "$stage/REVISIONS"
+fi
+if [ -n "$json" ]; then
+    mkdir -p "$root/engine/nlohmann_json"
+    tar -xJf "$json" --strip-components=1 -C "$root/engine/nlohmann_json"
+    [ -f "$root/engine/nlohmann_json/CMakeLists.txt" ] || { echo "$json is not the nlohmann/json source tarball (json.tar.xz)" >&2; exit 1; }
+    echo "nlohmann_json $(sed -n 's/.*nlohmann_json VERSION \([0-9.]*\).*/\1/p' "$root/engine/nlohmann_json/CMakeLists.txt" | head -1)" >> "$stage/REVISIONS"
+fi
+if [ -n "$overlay" ] && { [ -z "$imgui" ] || [ -z "$json" ]; }; then
+    echo "package.sh: --overlay needs --imgui and --nlohmann-json (the player's build would download them)" >&2
+    exit 1
+fi
 if [ -s "$stage/REVISIONS" ]; then
     mv "$stage/REVISIONS" "$root/engine/REVISIONS"
     # The Rust players find their engines under engine/ instead of the sibling checkouts of a development tree.
@@ -105,10 +133,16 @@ if [ -n "$pystandalone" ]; then
     rm -rf "$root/runtime/python/include" "$root/runtime/python/share" "$root/runtime/python/lib/pkgconfig"
     rm -f "$root"/runtime/python/lib/libpython*.so
 fi
-if [ -n "$sdl2" ]; then
-    [ -f "$sdl2/lib/libSDL2.a" ] && [ -d "$sdl2/lib/cmake/SDL2" ] || { echo "$sdl2 is not the output of scripts/build-sdl2.sh" >&2; exit 1; }
-    mkdir -p "$root/sdl2"
-    cp -a "$sdl2/." "$root/sdl2/"
+if [ -n "$sdl3" ]; then
+    [ -f "$sdl3/lib/libSDL3.a" ] && [ -d "$sdl3/lib/cmake/SDL3" ] || { echo "$sdl3 is not the output of scripts/build-sdl3.sh" >&2; exit 1; }
+    mkdir -p "$root/sdl3"
+    cp -a "$sdl3/." "$root/sdl3/"
+fi
+if [ -n "$sdl3src" ]; then
+    mkdir -p "$root/sdl3-src"
+    tar -xzf "$sdl3src" --strip-components=1 -C "$root/sdl3-src" --exclude='*/test' --exclude='*/docs' --exclude='*/Xcode' --exclude='*/android-project' \
+        --exclude='*/VisualC' --exclude='*/VisualC-GDK' --exclude='*/VisualC-WinRT' --exclude='*/.github'
+    [ -f "$root/sdl3-src/CMakeLists.txt" ] || { echo "$sdl3src is not an SDL3 source tarball" >&2; exit 1; }
 fi
 
 if [ -n "$playerlib" ]; then

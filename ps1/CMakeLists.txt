@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # Windows: the player links the C and C++ runtimes statically (MSVC /MT; MinGW-w64 -static below), so it runs on a machine
-# that has no Visual C++ redistributable and no compiler DLLs. This must precede project(); it reaches ps2recomp and SDL2 too.
+# that has no Visual C++ redistributable and no compiler DLLs. This must precede project(); it reaches ps2recomp, SDL3 and the settings overlay too.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(top_ps1 LANGUAGES C CXX)
 

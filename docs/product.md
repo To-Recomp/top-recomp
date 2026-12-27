@@ -37,7 +37,7 @@ Data folder: `--data`, else `$RECOMPLAUNCHER_DATA`, else `$TOP_DATA`, else `~/.l
 | SFC, GBA (Europe) | `cargo build` of `top-sfc` / `top-gba` with the image lifted by `build.rs` into native code | A Rust toolchain (rustup), the engine sources (`engine/` of a release archive, else the sibling checkouts of a development tree), network for crates.io once, about 3 / 6 GiB of scratch space and 2 / 4 GiB of memory |
 | SFC, GBA, **without** a Rust toolchain | Installs the prebuilt interpreter-only player of the archive (`bin/`) | Nothing. Same game, same save format; the lifted build is bit-identical to the interpreter (docs/sfc.md, docs/gba.md) and on SFC no faster |
 | GBA Japan, USA; any other dump of SFC/GBA | Installs the prebuilt interpreter-only player (the lifted blocks are bound to the dump they were harvested from) | Nothing |
-| PlayStation | Builds `ps1-gen` from `ps2recomp`, expands the packed overlays of `DAT/DATA.BIN`, generates C++ from the disc, compiles it with the runtime into `top-game` | **Nothing installed by hand** (Windows and Linux, x86-64): a working cmake 3.20+ and C++17 compiler are used when the machine has them, else `prepare` downloads a portable toolchain by itself (117 MiB on Linux, 237 MiB on Windows, once; below). The `ps2recomp` sources (`engine/ps2recomp` of an archive), SDL2 (`sdl2/` of the Linux archive), about 6 GiB of scratch space, 4 GiB of memory |
+| PlayStation | Builds `ps1-gen` from `ps2recomp`, expands the packed overlays of `DAT/DATA.BIN`, generates C++ from the disc, compiles it with the runtime into `top-game` | **Nothing installed by hand** (Windows and Linux, x86-64): a working cmake 3.20+ and C++17 compiler are used when the machine has them, else `prepare` downloads a portable toolchain by itself (117 MiB on Linux, 237 MiB on Windows, once; below). The `ps2recomp` sources (`engine/ps2recomp` of an archive), SDL3 (`sdl3/` of the Linux archive, `sdl3-src/` of the Windows one) and the settings overlay with its libraries (`engine/overlay`, `engine/imgui`, `engine/nlohmann_json`), about 6 GiB of scratch space, 4 GiB of memory |
 | PSP | Builds `psp-gen`, generates C++ from `PSP_GAME/SYSDIR/BOOT.BIN` of the image, compiles it | Same as PlayStation |
 
 Measured on the maintainer's machine (16 threads, ccache warm, cold build directory, `--jobs 4`): SFC lifted 3 min, GBA Europe lifted 3 min 45 s, PlayStation 1 min 56 s, PSP 2 min 43 s; the bundled-player path takes a second. Run `top prepare` on a laptop and expect several times that.
@@ -69,21 +69,27 @@ with a working cmake and compiler never downloads anything. Delete the cache fol
 cmake 3.20+ and C++17 compiler of the machine are needed, and `top doctor` says so.
 
 The players built this way need no Visual C++ redistributable and no compiler DLL: the C and C++ runtimes are linked statically (MinGW `-static`;
-for MSVC, `CMAKE_MSVC_RUNTIME_LIBRARY` is `MultiThreaded`, `/MT`, in `ps1/` and `psp/`, SDL2 included). The executable imports only Windows' own DLLs
+for MSVC, `CMAKE_MSVC_RUNTIME_LIBRARY` is `MultiThreaded`, `/MT`, in `ps1/` and `psp/`, SDL3 and the settings overlay included). The executable imports only Windows' own DLLs
 (`kernel32`, `user32`, `winmm`, ... and the universal C runtime that Windows 10 and later carry); `tools/toolchain_check.py imports <exe>` lists them and fails on a runtime DLL.
 On Linux, Zig links libc++ into the player: it needs only the C library (`libc.so.6`, `libm.so.6`).
 
-### Linux: window and sound with nothing installed
+### Window, sound and the settings menu with nothing installed
 
-The PlayStation and PSP players link SDL2 for the window, the sound and the gamepad. An SDL2 built without the X11, Wayland, PulseAudio,
-PipeWire or ALSA libraries would give a player with a dummy video driver and no sound, so the Linux archive carries its own (`sdl2/`,
-built by `scripts/build-sdl2.sh` from the pinned SDL2 2.32.10 sources): static, with X11, Wayland (with libdecor), PulseAudio, PipeWire, ALSA,
-KMS/DRM and libudev **loaded at run time**. The player therefore needs only the C library at start-up and uses whatever window system and sound
-server the desktop has, with no `-devel` package and no SDL2 package. `top prepare` builds `tools/sdl_probe` against the SDL2 it will link,
-before the long build, prints its drivers (`SDL2: video drivers x11 wayland ...; audio drivers pulseaudio alsa pipewire ...`) and **fails**
-when there is no real video driver (X11, Wayland) or no real audio driver (PulseAudio, PipeWire, ALSA); a development tree without `sdl2/` uses the system SDL2
-development files under the same check, and fails when there are none. Windows and macOS download and build SDL2 in the same build (their window and sound
-systems are part of the OS).
+The PlayStation and PSP players link SDL3 (window, OpenGL picture, sound, gamepads) and the settings overlay (`To-Recomp/overlay`: Dear ImGui over
+the window, F1 or the pad's Guide button; `docs/settings.md`). An SDL3 built without the X11, Wayland, PulseAudio, PipeWire or ALSA libraries would
+give a player with a dummy video driver and no sound, so the Linux archive carries its own (`sdl3/`, built by `scripts/build-sdl3.sh` from the pinned
+SDL3 3.2.28 sources): static, with X11, Wayland (with libdecor), PulseAudio, PipeWire, ALSA, KMS/DRM, libudev, EGL and OpenGL **loaded at run time**.
+The player therefore needs only the C library at start-up and uses whatever window system, sound server and graphics driver the desktop has, with no
+`-devel` package and no SDL3 package. `top prepare` builds `tools/sdl_probe` against the SDL3 it will link, before the long build, prints its drivers
+(`SDL3: video drivers x11 wayland ...; audio drivers pulseaudio alsa pipewire ...`) and **fails** when there is no real video driver (X11, Wayland) or
+no real audio driver (PulseAudio, PipeWire, ALSA); a development tree without `sdl3/` uses the system SDL3 development files under the same check, and
+fails when there are none. Windows has its window and sound system in the OS: its archive carries the SDL3 sources (`sdl3-src/`), which the player's
+build compiles static.
+
+**No download on the player's machine** apart from the toolchain above. The settings overlay's own sources (`engine/overlay`) and the sources it builds
+with, Dear ImGui (`engine/imgui`) and nlohmann/json (`engine/nlohmann_json`), are in the archive, and `top prepare` passes them to CMake
+(`FETCHCONTENT_SOURCE_DIR_*`, with `FETCHCONTENT_FULLY_DISCONNECTED=ON`, so that a missing one is an error rather than a `git clone`). The pins of
+SDL3, Dear ImGui and nlohmann/json, with their SHA-256, are in `scripts/fetch-deps.sh`, the one place the release workflow, `build-sdl3.sh` and the CI read.
 
 The prebuilt SFC and GBA players are built without the winit window, cpal sound and gilrs pads (`--no-default-features`: their window, sound and gamepads come from `playerlib/`, whose SDL3 loads every window, sound and gamepad library at run time), so on Linux they need only the C library: no ALSA, no udev, no `-devel` package to build one either (`top prepare` passes `--no-default-features` when the archive has `playerlib/`). A development tree builds the default `plain-window` feature (winit, cpal, gilrs: it needs the ALSA and udev development files) and plays without the overlay.
 
@@ -117,11 +123,11 @@ image is read again at every start (a disc is hundreds of megabytes, so it is no
 - tracked files of this repository only (`git archive`): sources of `sfc/ gba/ ps1/ psp/`, `config/` (addresses only), `tools/`,
   `scripts/`, `docs/`, `dumps.toml`, `recomplauncher.json`, `README.md`, `LICENSE`, `VERSION`;
 - `bin/top-sfc`, `bin/top-gba`: the interpreter-only players, built without a ROM, so no game byte is inside;
-- `engine/snes-core`, `engine/nds-core`, `engine/ps2recomp` (tracked files of the pinned commits, with their revisions in
-  `engine/REVISIONS`), with the players' path dependencies rewritten to point there;
+- `engine/snes-core`, `engine/nds-core`, `engine/ps2recomp`, `engine/overlay` (tracked files of the pinned commits, with their revisions in
+  `engine/REVISIONS`), with the players' path dependencies rewritten to point there, and `engine/imgui`, `engine/nlohmann_json` (pinned tarballs, unpacked);
 - Windows: `runtime/python`, the python.org embeddable Python (the release workflow checks its SHA-256);
-- Linux: `runtime/python`, python-build-standalone's CPython 3.12 (`install_only_stripped`, SHA-256 checked, glibc 2.17 and later) and `sdl2/`, the static SDL2 above
-  (`package.sh --python-standalone`, `--sdl2`);
+- Linux: `runtime/python`, python-build-standalone's CPython 3.12 (`install_only_stripped`, SHA-256 checked, glibc 2.17 and later) and `sdl3/`, the static SDL3 above
+  (`package.sh --python-standalone`, `--sdl3`); Windows: `sdl3-src/`, the SDL3 sources (`--sdl3-src`).
 - `playerlib/`: the window library of the SFC and GBA players above (`package.sh --player-lib`), a copy, never a link.
 
 `package.sh` stops when any file name in the result looks game-derived (images, ROM extensions, `generated/`, saves). The
@@ -131,7 +137,7 @@ synthetic ROMs (`tools/synth_rom.py`) and publishes only on a tag. The version i
 ## CI
 
 `.github/workflows/ci.yml` (Linux and Windows): `pytest tests` (tools, `top`, packaging), `tools/check_docs.py` (links, repository
-paths named in the docs, `dumps.toml` against `docs/status.md` and the README table, the launcher manifest), the portable toolchain on Windows and on Linux (`tools/toolchain_check.py probe`: download, pinned checksums, a C++17 program that runs with a bare PATH and imports no runtime DLL (Windows) or needs only the C library (Linux), then the same with the runner's own toolchain (Linux: it may need libstdc++); on Linux also the static SDL2 built by `scripts/build-sdl2.sh`, linked with it and listing every real driver), then the Rust players
+paths named in the docs, `dumps.toml` against `docs/status.md` and the README table, the launcher manifest), the portable toolchain on Windows and on Linux (`tools/toolchain_check.py probe`: download, pinned checksums, a C++17 program that runs with a bare PATH and imports no runtime DLL (Windows) or needs only the C library (Linux), then the same with the runner's own toolchain (Linux: it may need libstdc++); on Linux also the static SDL3 built by `scripts/build-sdl3.sh`, linked with it and listing every real driver), then the Rust players
 built interpreter-only, `cargo test`, and each started headless on a synthetic ROM. The Rust players are built from `To-Recomp/snes-core` and `To-Recomp/nds-core` (main, public), checked out next to the repository; the `players` job always runs. `dco.yml` rejects
 a pull request with an unsigned commit. The PlayStation and PSP players are not built in CI: they need a disc to generate code
 from (the generator and runtime are tested by `ps2recomp`'s own CI).

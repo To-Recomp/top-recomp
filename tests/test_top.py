@@ -197,9 +197,33 @@ def test_encrypted_psp_image_needs_a_player_supplied_module(tmp_path, monkeypatc
 
 def test_unsupported_runner_option_is_said_not_silently_dropped(tmp_path, capsys):
     rec = {"profile": "ps1-jp", "platform": "ps1", "exe": "bin/top-game"}
-    cmd = top.runner_command(rec, {"file": "disc.cue"}, tmp_path, args(scale=2), [])
-    assert "--scale" not in cmd and "--memcard-a" in cmd and "--disc" in cmd
+    cmd = top.runner_command(rec, {"file": "disc.cue"}, tmp_path, args(no_audio=True), [])
+    assert "--no-audio" not in cmd and "--memcard-a" in cmd and "--disc" in cmd
     assert "no effect" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("plat", ["ps1", "psp"])
+def test_the_command_line_scale_and_fullscreen_reach_the_playstation_and_psp_players(tmp_path, plat):
+    """They win over settings.toml for one run; the players take them as they always did."""
+    rec = {"profile": f"{plat}-jp", "platform": plat, "exe": "bin/top-game"}
+    cmd = top.runner_command(rec, {"file": "disc"}, tmp_path, args(scale=2, fullscreen=True), [])
+    assert cmd[cmd.index("--scale") + 1] == "2" and "--fullscreen" in cmd
+
+
+def test_run_gives_the_player_its_manifest_and_data_folder_in_the_environment(tmp_path, listed, monkeypatch):
+    """The in-game menu finds the manifest by TOREC_MANIFEST and settings.toml in RECOMPLAUNCHER_DATA: what the contract with the players says."""
+    monkeypatch.setattr(top.os, "environ", {})
+    data = tmp_path / "data"
+    (data / "bin").mkdir(parents=True)
+    (data / "bin" / "top-game").write_text("")
+    profile = top.classify(listed, with_hash=False)["profile"]
+    (data / "prepared.json").write_text(json.dumps({"profile": profile, "platform": "sfc", "exe": "bin/top-game"}))
+    monkeypatch.setattr(top, "runner_command", lambda *a: [str(data / "bin" / "top-game")])
+    monkeypatch.setattr(top.os, "execv", lambda exe, cmd: None)
+    monkeypatch.setattr(top.subprocess, "run", lambda cmd, **kw: type("R", (), {"returncode": 0})())
+    top.cmd_run(args(file=str(listed), data=str(data)), [])
+    assert top.os.environ["RECOMPLAUNCHER_DATA"] == str(data)
+    assert Path(top.os.environ["TOREC_MANIFEST"]).name == "recomplauncher.json" and Path(top.os.environ["TOREC_MANIFEST"]).is_file()
 
 
 def test_engine_dir_prefers_the_environment(tmp_path, monkeypatch):
