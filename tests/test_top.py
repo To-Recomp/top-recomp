@@ -163,6 +163,25 @@ def test_a_translation_prepared_from_its_image_runs_from_the_same_image(tmp_path
         top.cmd_run(args(file=str(other), data=str(data)), [])
 
 
+@pytest.mark.skipif(top.WINDOWS, reason="SDL driver choice is for Linux desktops")
+@pytest.mark.parametrize("wayland, preset, expected", [
+    ("wayland-0", None, "wayland,x11"),
+    ("wayland-0", "x11", "x11"),
+    (None, None, None),
+])
+def test_run_prefers_native_wayland_unless_the_player_chose(tmp_path, listed, monkeypatch, wayland, preset, expected):
+    monkeypatch.setattr(top.os, "environ", {k: v for k, v in (("WAYLAND_DISPLAY", wayland), ("SDL_VIDEODRIVER", preset)) if v})
+    data = tmp_path / "data"
+    (data / "bin").mkdir(parents=True)
+    (data / "bin" / "top-game").write_text("")
+    profile = top.classify(listed, with_hash=False)["profile"]
+    (data / "prepared.json").write_text(json.dumps({"profile": profile, "platform": "sfc", "exe": "bin/top-game"}))
+    monkeypatch.setattr(top, "runner_command", lambda *a: [str(data / "bin" / "top-game")])
+    monkeypatch.setattr(top.os, "execv", lambda exe, cmd: None)
+    top.cmd_run(args(file=str(listed), data=str(data)), [])
+    assert top.os.environ.get("SDL_VIDEODRIVER") == expected
+
+
 def test_run_before_prepare_says_what_to_do(tmp_path, listed):
     with pytest.raises(top.TopError, match="top prepare"):
         top.cmd_run(args(file=str(listed), data=str(tmp_path / "empty")), [])
