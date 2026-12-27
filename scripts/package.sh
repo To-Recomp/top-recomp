@@ -116,6 +116,7 @@ if [ -n "$playerlib" ]; then
     [ -f "$playerlib/$lib" ] && [ -d "$playerlib/LICENSES" ] || { echo "$playerlib is not the output of scripts/build-overlay-player.sh for $os (no $lib or LICENSES/)" >&2; exit 1; }
     mkdir -p "$root/playerlib"
     cp -rL "$playerlib/." "$root/playerlib/"
+    chmod 755 "$root/playerlib/$lib"
 fi
 
 # Nothing derived from a game may be in the archive: refuse and stop when one name looks like it.

@@ -32,6 +32,7 @@ from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+PLAYERLIB = ROOT / "playerlib"  # the window library of a release archive (overlay-player/): SDL3 and the settings overlay, loaded by the SFC and GBA players
 sys.path.insert(0, str(HERE))
 import dump_identify as di  # noqa: E402
 
@@ -257,10 +258,6 @@ def bundled_player(plat: str) -> Path | None:
     return p if p.exists() else None
 
 
-# The prebuilt Linux players link these dynamically (docs/product.md); the package names are Debian's and Fedora's.
-PLAYER_LIBS = {"libasound.so.2": "libasound2 (Debian/Ubuntu: libasound2 or libasound2t64) / alsa-lib (Fedora)"}
-
-
 def which(*names: str) -> str | None:
     for n in names:
         p = shutil.which(n)
@@ -310,21 +307,6 @@ def tool_version(cmd: list[str]) -> str:
         return (r.stdout or r.stderr).splitlines()[0].strip() if (r.stdout or r.stderr) else ""
     except (OSError, subprocess.TimeoutExpired, IndexError):
         return ""
-
-
-def missing_player_libs() -> list[str]:
-    """Shared libraries the prebuilt Linux players load at start-up that this machine lacks (a server or container
-    image without the sound libraries); empty elsewhere. Even `--no-audio` needs them: the loader refuses the player."""
-    if sys.platform != "linux":
-        return []
-    import ctypes
-    missing = []
-    for lib in PLAYER_LIBS:
-        try:
-            ctypes.CDLL(lib)
-        except OSError:
-            missing.append(lib)
-    return missing
 
 
 def cargo_problem() -> str | None:
@@ -681,9 +663,6 @@ def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
                      f"engine sources ({'snes-core' if plat == 'sfc' else 'nds-core'}): not found (a release archive carries them in engine/)")
         player = bundled_player(plat)
         notes.append(f"bundled player: {player}" if player else "bundled player (bin/): none in this tree")
-        libs = missing_player_libs() if player else []
-        if libs:
-            return "missing", notes + [f"missing: {lib}, install {PLAYER_LIBS[lib]}" for lib in libs]
         if lift:
             return "ready", notes + [f"prepare lifts the game into native code (about {disk_need} GiB scratch, {mem_need} GiB memory)"]
         if player:
@@ -811,8 +790,11 @@ def prepare_rust(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
         crate = f"top-{plat}"
         env = {("TOP_SFC_ROM" if plat == "sfc" else "TOP_GBA_ROM"): str(Path(c["file"]).resolve()), "CARGO_TARGET_DIR": str(target)}
         launcher_line("progress 0.10 Lifting the game into native code (a few minutes)")
+        # A release archive carries the window library (playerlib/: SDL3, loaded at run time): the player is then built without its winit window,
+        # cpal sound and gilrs pads, which need the ALSA and udev development files to build.
+        features = ["--no-default-features"] if PLAYERLIB.is_dir() else []
         try:
-            run_cmd(["cargo", "build", "--release", f"-j{a.jobs}", "-p", crate, "--manifest-path", ROOT / "Cargo.toml"], env=env)
+            run_cmd(["cargo", "build", "--release", f"-j{a.jobs}", *features, "-p", crate, "--manifest-path", ROOT / "Cargo.toml"], env=env)
             exe = target / "release" / (crate + EXE)
             if a.harvest:
                 harvest = HERE / "gba_harvest.sh"
@@ -822,7 +804,7 @@ def prepare_rust(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
                 run_cmd(["bash", harvest, exe, c["file"], work])
                 shutil.copy2(work / "new.cover", ROOT / "config" / "gba-eu.cover")
                 say("rebuilding with the grown cover file")
-                run_cmd(["cargo", "build", "--release", f"-j{a.jobs}", "-p", crate, "--manifest-path", ROOT / "Cargo.toml"], env=env)
+                run_cmd(["cargo", "build", "--release", f"-j{a.jobs}", *features, "-p", crate, "--manifest-path", ROOT / "Cargo.toml"], env=env)
             installed = install_player(exe, data)
         except TopError as e:
             # The lifted build is an optimisation of a game that already plays: an old rustc, no network for crates.io or
@@ -838,9 +820,6 @@ def prepare_rust(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
     player = bundled_player(plat)
     if not player:
         raise TopError(f"cannot build: {'no Rust toolchain' if not cargo else 'no engine sources'} and no bundled player; run `top doctor`")
-    libs = missing_player_libs()
-    if libs:
-        raise TopError(f"the prebuilt player needs {', '.join(libs)}, which this computer lacks: install {'; '.join(PLAYER_LIBS[l] for l in libs)} (run `top doctor`)")
     why = why or ("asked for" if a.interpreter_only else (f"{cargo} does not run: {broken}" if broken else "no Rust toolchain" if not cargo else "no engine sources" if not engine else "no lifted code exists for this dump"))
     say(f"note: {why}: installing the bundled interpreter-only player "
         "(slower than the lifted one, same game)")

@@ -85,8 +85,7 @@ when there is no real video driver (X11, Wayland) or no real audio driver (Pulse
 development files under the same check, and fails when there are none. Windows and macOS download and build SDL2 in the same build (their window and sound
 systems are part of the OS).
 
-On Linux the prebuilt SFC/GBA players link the system's `libudev` (gamepads) and ALSA (`libasound.so.2`, audio) dynamically; a desktop distribution
-has them, a minimal container image does not (`top doctor` names the package). They open windows through X11 or Wayland libraries loaded at run time.
+The prebuilt SFC and GBA players are built without the winit window, cpal sound and gilrs pads (`--no-default-features`: their window, sound and gamepads come from `playerlib/`, whose SDL3 loads every window, sound and gamepad library at run time), so on Linux they need only the C library: no ALSA, no udev, no `-devel` package to build one either (`top prepare` passes `--no-default-features` when the archive has `playerlib/`). A development tree builds the default `plain-window` feature (winit, cpal, gilrs: it needs the ALSA and udev development files) and plays without the overlay.
 
 
 ### The window of the SFC and GBA players: `playerlib/`

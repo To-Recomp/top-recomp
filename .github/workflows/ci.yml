@@ -194,3 +194,13 @@ jobs:
           python tools/synth_rom.py gba "$RUNNER_TEMP/synthetic.gba"
           target/release/top-sfc$exe "$RUNNER_TEMP/synthetic.sfc" --headless --frames 120 --stats
           target/release/top-gba$exe "$RUNNER_TEMP/synthetic.gba" --headless --frames 120 --stats
+      # The players of the release archive: no winit window, cpal sound or gilrs pads (their window is the library's), so no ALSA or udev
+      # at run time either.
+      - name: Build the release players (without the plain window) and start each headless
+        working-directory: top/top-recomp
+        run: |
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          cargo build --release -j4 -p top-sfc -p top-gba --no-default-features --target-dir target/release-players
+          target/release-players/release/top-sfc$exe "$RUNNER_TEMP/synthetic.sfc" --headless --frames 120 --stats
+          target/release-players/release/top-gba$exe "$RUNNER_TEMP/synthetic.gba" --headless --frames 120 --stats
+          if [ "$RUNNER_OS" = Linux ]; then ! ldd target/release-players/release/top-sfc target/release-players/release/top-gba | grep -E 'libasound|libudev'; fi

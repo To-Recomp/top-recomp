@@ -221,7 +221,11 @@ struct TorecPlayer {
     int scale = 3;
     bool linear = false;
     float volume = 1.0f;
-    std::string audio_devices, audio_device;
+    std::string audio_device;
+    SDL_AudioStream* audio = nullptr;
+    TorecAudioCallback audio_callback = nullptr;
+    void* audio_user = nullptr;
+    std::vector<float> audio_buffer;
     uint32_t audio_generation = 0;
     int file_scale = -1, file_fullscreen = -1;
     int window_scale = 0;  // the scale the window size was last set for
@@ -279,11 +283,11 @@ public:
     std::vector<std::string> list(const std::string& name) override {
         std::vector<std::string> out;
         if (name == "audio.devices") {
-            for (size_t from = 0; from < p_.audio_devices.size();) {
-                size_t to = p_.audio_devices.find('\n', from);
-                if (to == std::string::npos) to = p_.audio_devices.size();
-                if (to > from) out.push_back(p_.audio_devices.substr(from, to - from));
-                from = to + 1;
+            int count = 0;
+            if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
+                for (int i = 0; i < count; ++i)
+                    if (const char* n = SDL_GetAudioDeviceName(ids[i])) out.push_back(n);
+                SDL_free(ids);
             }
         } else if (name == "gamepads") {
             for (SDL_Gamepad* g : p_.pads)
@@ -534,10 +538,6 @@ void TorecPlayer::shot(const std::string& path) {
 
 extern "C" {
 
-TOREC_EXPORT void torec_player_audio_device(TorecPlayer* p, char* out, size_t size) {
-    if (out && size) std::snprintf(out, size, "%s", p->audio_device.c_str());
-}
-
 TOREC_EXPORT uint32_t torec_player_abi(void) { return TOREC_PLAYER_ABI; }
 
 TOREC_EXPORT TorecPlayer* torec_player_open(const TorecPlayerConfig* config, char* error, size_t error_size) {
@@ -555,7 +555,7 @@ TOREC_EXPORT TorecPlayer* torec_player_open(const TorecPlayerConfig* config, cha
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
-    if (config->audio_devices) p->audio_devices = config->audio_devices;
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) std::fprintf(stderr, "[player] no sound: %s\n", SDL_GetError());
     p->native_w = config->width;
     p->native_h = config->height;
     // Hidden until the settings are known, so that the window opens once, at its size and mode.
@@ -621,6 +621,7 @@ TOREC_EXPORT TorecPlayer* torec_player_open(const TorecPlayerConfig* config, cha
 
 TOREC_EXPORT void torec_player_close(TorecPlayer* p) {
     if (!p) return;
+    if (p->audio) SDL_DestroyAudioStream(p->audio);  // before the callback's owner goes
     p->overlay.reset();  // before the context it draws with
     p->host.reset();
     for (SDL_Gamepad* g : p->pads) SDL_CloseGamepad(g);
@@ -706,6 +707,67 @@ TOREC_EXPORT void torec_player_present(TorecPlayer* p, const uint32_t* pixels, i
     }
     ++p->presented;
     SDL_GL_SwapWindow(p->window);
+}
+
+}  // extern "C"
+
+namespace {
+
+// SDL asks for `additional_amount` bytes: the player's callback makes them.
+void SDLCALL audio_pull(void* userdata, SDL_AudioStream* stream, int additional_amount, int /*total_amount*/) {
+    TorecPlayer* p = static_cast<TorecPlayer*>(userdata);
+    const int frames = additional_amount / int(2 * sizeof(float));
+    if (frames <= 0 || !p->audio_callback) return;
+    p->audio_buffer.resize(size_t(frames) * 2);
+    p->audio_callback(p->audio_user, p->audio_buffer.data(), frames);
+    SDL_PutAudioStreamData(stream, p->audio_buffer.data(), frames * int(2 * sizeof(float)));
+}
+
+}  // namespace
+
+extern "C" {
+
+TOREC_EXPORT int32_t torec_player_audio_open(TorecPlayer* p) {
+    if (p->audio) {
+        SDL_DestroyAudioStream(p->audio);  // waits for a callback in progress
+        p->audio = nullptr;
+    }
+    p->audio_callback = nullptr;
+    SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (!p->audio_device.empty()) {
+        int count = 0;
+        if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
+            for (int i = 0; i < count; ++i) {
+                const char* name = SDL_GetAudioDeviceName(ids[i]);
+                if (name && p->audio_device == name) device = ids[i];
+            }
+            SDL_free(ids);
+        }
+        if (device == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) std::fprintf(stderr, "[player] audio: output \"%s\" not found, using the default\n", p->audio_device.c_str());
+    }
+    SDL_AudioSpec spec{};
+    int frames = 0;
+    if (!SDL_GetAudioDeviceFormat(device, &spec, &frames) || spec.freq <= 0) {
+        std::fprintf(stderr, "[player] no sound output: %s\n", SDL_GetError());
+        return 0;
+    }
+    spec.format = SDL_AUDIO_F32;
+    spec.channels = 2;
+    p->audio = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);  // paused
+    if (!p->audio) {
+        std::fprintf(stderr, "[player] no sound output: %s\n", SDL_GetError());
+        return 0;
+    }
+    std::fprintf(stderr, "audio: %s @ %d Hz, 2 ch, F32 (SDL)\n", p->audio_device.empty() ? "default" : p->audio_device.c_str(), spec.freq);
+    return spec.freq;
+}
+
+TOREC_EXPORT void torec_player_audio_start(TorecPlayer* p, TorecAudioCallback callback, void* user) {
+    if (!p->audio) return;
+    p->audio_callback = callback;
+    p->audio_user = user;
+    SDL_SetAudioStreamGetCallback(p->audio, audio_pull, p);
+    SDL_ResumeAudioStreamDevice(p->audio);
 }
 
 }  // extern "C"

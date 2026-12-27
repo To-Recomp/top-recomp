@@ -53,8 +53,8 @@ jobs:
       run:
         shell: bash
     steps:
-      # libudev and ALSA: the prebuilt SFC and GBA players. The rest: the headers SDL2 is built against (scripts/build-sdl2.sh); it
-      # loads those libraries at run time, so the players built on the player's machine need none of them.
+      # The headers SDL2 and SDL3 are built against (scripts/build-sdl2.sh, scripts/build-overlay-player.sh); they load those libraries at run time,
+      # so no player needs any of them on the player's machine.
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -100,7 +100,7 @@ jobs:
         working-directory: top/top-recomp
         run: |
           test ! -e config/local.toml
-          cargo build --release -j4 -p top-sfc -p top-gba
+          cargo build --release -j4 -p top-sfc -p top-gba --no-default-features
 
       - name: Python for Windows players who have none
         if: matrix.os == 'windows'

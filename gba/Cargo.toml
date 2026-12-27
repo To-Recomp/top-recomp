@@ -8,8 +8,14 @@ license = "GPL-3.0-only"
 [dependencies]
 nds = { path = "../../../nds-core/crates/nds" }
 gba = { path = "../../../nds-core/crates/gba" }
-gba-frontend = { path = "../../../nds-core/crates/gba-frontend" }
-nds-frontend = { path = "../../../nds-core/crates/nds-frontend" }
+gba-frontend = { path = "../../../nds-core/crates/gba-frontend", default-features = false }
+nds-frontend = { path = "../../../nds-core/crates/nds-frontend", default-features = false }
+
+[features]
+default = ["plain-window"]
+# The winit window, cpal sound and gilrs pads for a machine without playerlib/ (a development tree). The release archive's players are built without
+# it (`--no-default-features`): their window, sound and pads are the library's (SDL3, loaded at run time), so they need neither ALSA nor udev.
+plain-window = ["gba-frontend/plain-window", "nds-frontend/plain-window"]
 
 [build-dependencies]
 nds-lift = { path = "../../../nds-core/crates/nds-lift" }

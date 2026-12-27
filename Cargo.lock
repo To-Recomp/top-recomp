@@ -1020,6 +1020,7 @@ dependencies = [
  "cpal",
  "gilrs",
  "libc",
+ "libloading",
  "nds",
  "png",
  "softbuffer",
@@ -1813,6 +1814,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "gilrs",
+ "libloading",
  "png",
  "snes",
  "softbuffer",
