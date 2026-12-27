@@ -988,6 +988,10 @@ def cmd_run(a, extra: list[str]) -> int:
     say("$ " + " ".join(cmd))
     if WINDOWS:
         return subprocess.run(cmd).returncode
+    # SDL2 picks X11 first even in a Wayland session, and through XWayland the PlayStation/PSP window can hang while it is
+    # created. Ask for native Wayland, X11 as the fallback; a driver the player set stays.
+    if os.environ.get("WAYLAND_DISPLAY"):
+        os.environ.setdefault("SDL_VIDEODRIVER", "wayland,x11")
     os.execv(cmd[0], cmd)
     return 0
 
