@@ -97,13 +97,13 @@ pack_engine overlay "$overlay" tests
 # The sources the overlay builds with, as the player's CMake takes them (FETCHCONTENT_SOURCE_DIR_*): never downloaded on the player's machine.
 if [ -n "$imgui" ]; then
     mkdir -p "$root/engine/imgui"
-    tar -xzf "$imgui" --strip-components=1 -C "$root/engine/imgui" --exclude='*/examples' --exclude='*/docs' --exclude='*/.github'
+    tar --force-local -xzf "$imgui" --strip-components=1 -C "$root/engine/imgui" --exclude='*/examples' --exclude='*/docs' --exclude='*/.github'
     [ -f "$root/engine/imgui/imgui.cpp" ] || { echo "$imgui is not a Dear ImGui source tarball" >&2; exit 1; }
-    echo "imgui $(tar -tzf "$imgui" | head -1 | cut -d/ -f1)" >> "$stage/REVISIONS"
+    echo "imgui $(tar --force-local -tzf "$imgui" | head -1 | cut -d/ -f1)" >> "$stage/REVISIONS"
 fi
 if [ -n "$json" ]; then
     mkdir -p "$root/engine/nlohmann_json"
-    tar -xJf "$json" --strip-components=1 -C "$root/engine/nlohmann_json"
+    tar --force-local -xJf "$json" --strip-components=1 -C "$root/engine/nlohmann_json"
     [ -f "$root/engine/nlohmann_json/CMakeLists.txt" ] || { echo "$json is not the nlohmann/json source tarball (json.tar.xz)" >&2; exit 1; }
     echo "nlohmann_json $(sed -n 's/.*nlohmann_json VERSION \([0-9.]*\).*/\1/p' "$root/engine/nlohmann_json/CMakeLists.txt" | head -1)" >> "$stage/REVISIONS"
 fi
@@ -140,7 +140,7 @@ if [ -n "$sdl3" ]; then
 fi
 if [ -n "$sdl3src" ]; then
     mkdir -p "$root/sdl3-src"
-    tar -xzf "$sdl3src" --strip-components=1 -C "$root/sdl3-src" --exclude='*/test' --exclude='*/docs' --exclude='*/Xcode' --exclude='*/android-project' \
+    tar --force-local -xzf "$sdl3src" --strip-components=1 -C "$root/sdl3-src" --exclude='*/test' --exclude='*/docs' --exclude='*/Xcode' --exclude='*/android-project' \
         --exclude='*/VisualC' --exclude='*/VisualC-GDK' --exclude='*/VisualC-WinRT' --exclude='*/.github'
     [ -f "$root/sdl3-src/CMakeLists.txt" ] || { echo "$sdl3src is not an SDL3 source tarball" >&2; exit 1; }
 fi
