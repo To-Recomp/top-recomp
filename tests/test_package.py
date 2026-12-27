@@ -40,6 +40,8 @@ def test_linux_archive_carries_its_own_python_and_sdl2(tmp_path):
     (py / "python" / "bin").mkdir(parents=True)
     (py / "python" / "bin" / "python3").write_text("#!/bin/sh\n")
     (py / "python" / "bin" / "python3").chmod(0o755)
+    (py / "python" / "bin" / "python").symlink_to("python3")  # python-build-standalone ships symlinks
+    os.link(py / "python" / "bin" / "python3", py / "python" / "bin" / "python3.12")
     pytgz = tmp_path / "python.tar.gz"
     with tarfile.open(pytgz, "w:gz") as t:
         t.add(py / "python", arcname="python")
@@ -53,7 +55,9 @@ def test_linux_archive_carries_its_own_python_and_sdl2(tmp_path):
     subprocess.run(cmd, check=True, capture_output=True)
     with tarfile.open(out / "top-recomp-0.0.0-test-linux-x86_64.tar.gz") as t:
         names = [n.split("/", 1)[1] for n in t.getnames() if "/" in n]
-    for must in ("runtime/python/bin/python3", "sdl2/lib/libSDL2.a", "sdl2/lib/cmake/SDL2", "sdl2/include/SDL2/SDL.h"):
+        links = [m.name for m in t.getmembers() if m.issym() or m.islnk()]
+    assert not links, links  # the launcher refuses an archive with links
+    for must in ("runtime/python/bin/python3", "runtime/python/bin/python", "sdl2/lib/libSDL2.a", "sdl2/lib/cmake/SDL2", "sdl2/include/SDL2/SDL.h"):
         assert must in names, must
     # a folder that is not the output of scripts/build-sdl2.sh is refused
     (tmp_path / "junk").mkdir()
