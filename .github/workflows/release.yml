@@ -78,6 +78,10 @@ jobs:
         with:
           repository: To-Recomp/ps2recomp
           path: top/ps2recomp
+      - uses: actions/checkout@v7
+        with:
+          repository: To-Recomp/overlay
+          path: top/overlay
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -112,6 +116,12 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/python-standalone.tar.gz" "$PYTHON_STANDALONE_URL"
           echo "$PYTHON_STANDALONE_SHA256  $RUNNER_TEMP/python-standalone.tar.gz" | sha256sum -c -
 
+      # The window of the SFC and GBA players with the settings overlay: SDL3, Dear ImGui and the overlay in one library the Rust players load at
+      # run time (overlay-player/), so that the player's machine needs no C++ toolchain for it.
+      - name: Player window library
+        working-directory: top/top-recomp
+        run: scripts/build-overlay-player.sh "$RUNNER_TEMP/playerlib"
+
       - name: Package
         working-directory: top/top-recomp
         run: |
@@ -119,7 +129,7 @@ jobs:
           [ "${{ matrix.os }}" = windows ] && embed=(--python-embed "$RUNNER_TEMP/python-embed.zip")
           [ "${{ matrix.os }}" = linux ] && embed=(--python-standalone "$RUNNER_TEMP/python-standalone.tar.gz" --sdl2 "$RUNNER_TEMP/sdl2")
           scripts/package.sh "${{ matrix.os }}" "${{ steps.version.outputs.version }}" --out "$GITHUB_WORKSPACE/dist" \
-            --players target/release --snes-core ../../snes-core --nds-core ../../nds-core --ps2recomp ../ps2recomp "${embed[@]}"
+            --players target/release --player-lib "$RUNNER_TEMP/playerlib" --snes-core ../../snes-core --nds-core ../../nds-core --ps2recomp ../ps2recomp "${embed[@]}"
 
       - name: Check the archive
         run: |
@@ -129,7 +139,9 @@ jobs:
           rm -rf "$RUNNER_TEMP/unpacked" && mkdir "$RUNNER_TEMP/unpacked"
           python -c "import sys,tarfile,zipfile; f=sys.argv[1]; (zipfile.ZipFile(f) if f.endswith('.zip') else tarfile.open(f)).extractall(sys.argv[2])" ./top-recomp-* "$RUNNER_TEMP/unpacked"
           p="$(echo "$RUNNER_TEMP"/unpacked/*)"
-          ls "$p" "$p/bin" "$p/engine"
+          ls "$p" "$p/bin" "$p/engine" "$p/playerlib"
+          # The window library of the archive loads and speaks the version of the interface the players want.
+          python -c "import ctypes,sys,glob; l=ctypes.CDLL(glob.glob(sys.argv[1]+'/playerlib/*torec_player.*')[0]); l.torec_player_abi.restype=ctypes.c_uint32; assert l.torec_player_abi()==1" "$p"
           cat "$p/engine/REVISIONS"
           python -c "import json,sys; m=json.load(open(sys.argv[1])); assert m['start']['program'] and m['prepare']['done']" "$p/recomplauncher.json"
           # The unpacked archive on a synthetic ROM: the entry point, the identification and the bundled players, with PATH

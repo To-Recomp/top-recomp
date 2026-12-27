@@ -108,6 +108,50 @@ jobs:
           scripts/build-sdl2.sh "$RUNNER_TEMP/sdl2"
           python tools/toolchain_check.py probe --sdl2 "$RUNNER_TEMP/sdl2"
 
+  # The window of the SFC and GBA players (overlay-player/): SDL3, Dear ImGui and the overlay in one library with a C interface, built
+  # the way the release builds it, then loaded and asked for its interface version.
+  player-window:
+    name: player window (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Linux build dependencies (the backends SDL3 loads at run time need their headers to be built)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev \
+            libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev \
+            libgbm-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libxxf86vm-dev
+      - uses: actions/checkout@v7
+        with:
+          path: top/top-recomp
+      - uses: actions/checkout@v7
+        with:
+          repository: To-Recomp/overlay
+          path: top/overlay
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build
+        working-directory: top/top-recomp
+        run: scripts/build-overlay-player.sh "$RUNNER_TEMP/playerlib"
+      - name: Load it
+        run: |
+          python -c "import ctypes,sys,glob; l=ctypes.CDLL(glob.glob(sys.argv[1]+'/*torec_player.*')[0]); l.torec_player_abi.restype=ctypes.c_uint32; assert l.torec_player_abi()==1" "$RUNNER_TEMP/playerlib"
+          ls -l "$RUNNER_TEMP/playerlib" "$RUNNER_TEMP/playerlib/LICENSES"
+          if [ "$RUNNER_OS" = Linux ]; then
+            ldd "$RUNNER_TEMP/playerlib/libtorec_player.so"
+            # Only the C library and the system's: no libstdc++, no SDL.
+            ! ldd "$RUNNER_TEMP/playerlib/libtorec_player.so" | grep -E 'libstdc\+\+|libSDL|libgcc_s'
+          fi
+
   players:
     name: players (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

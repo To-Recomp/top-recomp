@@ -3,7 +3,7 @@
 # the docs. NEVER game data or generated code: only files tracked by git are taken (git archive), then the result is checked.
 #
 #   scripts/package.sh <linux|windows> <version> [--out DIR] [--players DIR] [--snes-core DIR] [--nds-core DIR]
-#                      [--ps2recomp DIR] [--python-embed ZIP] [--python-standalone TGZ] [--sdl2 DIR]
+#                      [--ps2recomp DIR] [--python-embed ZIP] [--python-standalone TGZ] [--sdl2 DIR] [--player-lib DIR]
 #
 #   --players DIR       holds top-sfc and top-gba (.exe on Windows), built WITHOUT a ROM (interpreter-only, any dump runs);
 #                       they go to bin/. Without it the archive has no bundled player and `top prepare` needs a Rust toolchain.
@@ -17,6 +17,8 @@
 #                       runtime/python (scripts/top uses it first, so the player needs no Python of their own).
 #   --sdl2 DIR          Linux: the output of scripts/build-sdl2.sh, packed as sdl2/ (static SDL2 for the PlayStation and PSP players that
 #                       `top prepare` builds; every window and sound library is loaded at run time).
+#   --player-lib DIR    the output of scripts/build-overlay-player.sh (torec_player and LICENSES/), packed as playerlib/: the SFC and GBA players
+#                       (prebuilt and built on the player's machine) load it at run time for their window and the settings overlay.
 #
 # Output: DIR/top-recomp-<version>-<os>-x86_64.(tar.gz|zip) and DIR/SHA256SUMS (default DIR: ./dist). Run from a git checkout
 # of top-recomp.
@@ -25,7 +27,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 os="${1:?usage: package.sh <linux|windows> <version> [options]}"
 version="${2:?usage: package.sh <linux|windows> <version> [options]}"
 shift 2
-out="$PWD/dist" players="" snes="" nds="" ps2="" pyembed="" pystandalone="" sdl2=""
+out="$PWD/dist" players="" snes="" nds="" ps2="" pyembed="" pystandalone="" sdl2="" playerlib=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) out="$(mkdir -p "$2" && cd "$2" && pwd)"; shift 2 ;;
@@ -36,6 +38,7 @@ while [ $# -gt 0 ]; do
         --python-embed) pyembed="$2"; shift 2 ;;
         --python-standalone) pystandalone="$2"; shift 2 ;;
         --sdl2) sdl2="$2"; shift 2 ;;
+        --player-lib) playerlib="$2"; shift 2 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -106,6 +109,13 @@ if [ -n "$sdl2" ]; then
     [ -f "$sdl2/lib/libSDL2.a" ] && [ -d "$sdl2/lib/cmake/SDL2" ] || { echo "$sdl2 is not the output of scripts/build-sdl2.sh" >&2; exit 1; }
     mkdir -p "$root/sdl2"
     cp -a "$sdl2/." "$root/sdl2/"
+fi
+
+if [ -n "$playerlib" ]; then
+    lib="libtorec_player.so"; [ "$os" = windows ] && lib="torec_player.dll"
+    [ -f "$playerlib/$lib" ] && [ -d "$playerlib/LICENSES" ] || { echo "$playerlib is not the output of scripts/build-overlay-player.sh for $os (no $lib or LICENSES/)" >&2; exit 1; }
+    mkdir -p "$root/playerlib"
+    cp -rL "$playerlib/." "$root/playerlib/"
 fi
 
 # Nothing derived from a game may be in the archive: refuse and stop when one name looks like it.

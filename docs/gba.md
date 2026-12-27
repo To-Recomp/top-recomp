@@ -26,12 +26,16 @@ top-gba "<rom>.gba" --scale 3 --fullscreen --no-audio --stats
 
 | | |
 | --- | --- |
-| Keyboard | arrows = D-pad, Z = A, X = B, A = L, S = R, Enter = Start, Backspace or Right Shift = Select |
+| Keyboard (the plain window; the overlay window's bindings are in the settings) | arrows = D-pad, Z = A, X = B, A = L, S = R, Enter = Start, Backspace or Right Shift = Select |
 | Gamepad (any pad the OS reports: Xbox, PlayStation, Switch, generic evdev/XInput) | D-pad or left stick = D-pad; right button = A, bottom = B; shoulders = L/R; Start/Select |
 | Window | F11 or Alt+Enter: fullscreen on/off; resizing scales the picture by the largest whole factor that fits, centred (no smoothing); closing the window quits; Tab held = 4x speed (silent) |
 | Options | `--scale N` (initial size), `--fullscreen`, `--no-audio`, `--speed X` (1 = real time, 0 = as fast as possible, no sound), `--stats` (every 2 s: fps, longest frame interval, audio queue, underruns), `--save FILE`, `--interp` |
 | Save | the EEPROM goes to `<rom>.sav` next to the ROM (`Tales of Phantasia (Europe) (En,Fr,De,Es,It).sav`), 8 KiB, written within the frame the game writes it, read at start; `--save FILE` chooses another file |
-| Config file | none at run time: everything is a command-line option. `config/local.toml` (`gba_rom = ...`) or `TOP_GBA_ROM` only tell the *build* which ROM to lift |
+| Config file | `settings.toml` of the data folder, edited by the settings overlay (F1 or the pad's Guide button; see "Settings overlay" below); a command-line option beats the file. `config/local.toml` (`gba_rom = ...`) or `TOP_GBA_ROM` tell the *build* which ROM to lift |
+
+### Settings overlay
+
+Started by `top run` (or any run with `TOREC_MANIFEST`, the archive's `recomplauncher.json`, and `RECOMPLAUNCHER_DATA`, the data folder, in the environment), the player opens its window through `playerlib/` (SDL3 and the shared [settings overlay](https://github.com/To-Recomp/overlay), see `docs/product.md`) instead of the plain winit window. F1 or the pad's Guide button opens the overlay over the picture; the game keeps running with a controller at rest. It edits `<data>/settings.toml`, applied at once: `[video]` `fullscreen`, `scale` (1 to 6), `filter` (`nearest`: whole factors only, `linear`: the largest smooth size), `stats`; `[audio]` `volume` and `device`; `[overlay]` `language`; `[keys]` and `[pad]`: one binding per console button by position (`up down left right south east west north l1 r1 l2 r2 start select`). Here east = A, south = B, l1/r1 = L/R; `west`, `north`, `l2` and `r2` do nothing. The default keys put B on Z and A on X (the plain window has them the other way round). A command-line option (`--scale`, `--fullscreen`, `--no-audio`) beats the file for the run. Without `playerlib/` (a development tree) the plain window opens, with the keys above and no overlay. F11 / Alt+Enter and Tab (4x) work in both.
 
 Windows (`top-gba.exe`) takes the same options; the gamepad goes through XInput/Windows.Gaming.Input (gilrs), sound through WASAPI (cpal).
 
