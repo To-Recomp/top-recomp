@@ -141,7 +141,7 @@ jobs:
           p="$(echo "$RUNNER_TEMP"/unpacked/*)"
           ls "$p" "$p/bin" "$p/engine" "$p/playerlib"
           # The window library of the archive loads and speaks the version of the interface the players want.
-          python -c "import ctypes,sys,glob; l=ctypes.CDLL(glob.glob(sys.argv[1]+'/playerlib/*torec_player.*')[0]); l.torec_player_abi.restype=ctypes.c_uint32; assert l.torec_player_abi()==1" "$p"
+          python -c "import ctypes,sys,glob; l=ctypes.CDLL(glob.glob(sys.argv[1]+'/playerlib/*torec_player.*')[0]); l.torec_player_abi.restype=ctypes.c_uint32; assert l.torec_player_abi()==2" "$p"
           cat "$p/engine/REVISIONS"
           python -c "import json,sys; m=json.load(open(sys.argv[1])); assert m['start']['program'] and m['prepare']['done']" "$p/recomplauncher.json"
           # The unpacked archive on a synthetic ROM: the entry point, the identification and the bundled players, with PATH
