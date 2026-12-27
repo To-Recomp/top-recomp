@@ -99,7 +99,7 @@ if [ -n "$imgui" ]; then
     mkdir -p "$root/engine/imgui"
     tar --force-local -xzf "$imgui" --strip-components=1 -C "$root/engine/imgui" --exclude='*/examples' --exclude='*/docs' --exclude='*/.github'
     [ -f "$root/engine/imgui/imgui.cpp" ] || { echo "$imgui is not a Dear ImGui source tarball" >&2; exit 1; }
-    echo "imgui $(tar --force-local -tzf "$imgui" | head -1 | cut -d/ -f1)" >> "$stage/REVISIONS"
+    echo "imgui $(tar --force-local -tzf "$imgui" | sed -n 1p | cut -d/ -f1)" >> "$stage/REVISIONS"
 fi
 if [ -n "$json" ]; then
     mkdir -p "$root/engine/nlohmann_json"
