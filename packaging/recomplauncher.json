@@ -31,7 +31,7 @@
       "--data",
       "{data}"
     ],
-    "label": "Checking the image and building the player on this computer (SFC and GBA: a few minutes with a Rust toolchain, seconds without; PlayStation and PSP: compiles C++, needs cmake and a compiler; on Windows without them run `top prepare <image> --bootstrap-toolchain` once)",
+    "label": "Checking the image and building the player on this computer (SFC and GBA: a few minutes with a Rust toolchain, seconds without; PlayStation and PSP: compiles C++ for several minutes, and a computer without a working cmake and C++ compiler first downloads a build toolchain by itself, once: 117 MiB on Linux, 237 MiB on Windows)",
     "done": [
       "{data}/prepared.json"
     ],

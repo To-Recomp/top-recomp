@@ -1,7 +1,11 @@
-"""The portable toolchain of `top prepare --bootstrap-toolchain` (Windows): pins, download, unpacking, selection, doctor."""
+"""The toolchain `top prepare` finds or downloads by itself (Windows: llvm-mingw, Linux: Zig; both with CMake and Ninja): pins, download,
+unpacking, selection, doctor, the SDL2 check of Linux, and tools/toolchain_check.py."""
 import hashlib
 import io
+import os
+import shutil
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -10,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import top  # noqa: E402
+import toolchain_check as tcc  # noqa: E402
 
 
 def make_zip(path: Path, members: dict[str, bytes]) -> str:
@@ -19,32 +24,75 @@ def make_zip(path: Path, members: dict[str, bytes]) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-@pytest.fixture
-def fake_pins(tmp_path, monkeypatch):
-    """Three small zips with the layout of the real ones (llvm-mingw and cmake in one top folder, ninja flat), served as file:// URLs."""
+def make_tar(path: Path, members: dict[str, bytes], links: dict[str, str] | None = None) -> str:
+    with tarfile.open(path, "w:gz") as t:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755 if "/bin/" in name or name.endswith("/zig") else 0o644
+            t.addfile(info, io.BytesIO(data))
+        for name, target in (links or {}).items():
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            t.addfile(info)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def os_pins(monkeypatch, tmp_path, windows: bool):
+    """Small archives with the layout of the real ones, served as file:// URLs; the host looks like Windows or Linux."""
+    monkeypatch.setattr(top, "WINDOWS", windows)
+    monkeypatch.setattr(top, "LINUX", not windows)
     src = tmp_path / "src"
-    src.mkdir()
-    layouts = {
-        "llvm-mingw": ("llvm-mingw-1-ucrt-x86_64/", ["bin/x86_64-w64-mingw32-clang.exe", "bin/x86_64-w64-mingw32-clang++.exe", "i686-w64-mingw32/lib/x.a", "share/doc/y"]),
-        "cmake": ("cmake-1-windows-x86_64/", ["bin/cmake.exe", "doc/z.html"]),
-        "ninja": ("", ["ninja.exe"]),
-    }
+    src.mkdir(exist_ok=True)
+    if windows:
+        layouts = {
+            "llvm-mingw": ("llvm-mingw-1-ucrt-x86_64/", ["bin/x86_64-w64-mingw32-clang.exe", "bin/x86_64-w64-mingw32-clang++.exe", "i686-w64-mingw32/lib/x.a", "share/doc/y"]),
+            "cmake": ("cmake-1-windows-x86_64/", ["bin/cmake.exe", "doc/z.html"]),
+            "ninja": ("", ["ninja.exe"]),
+        }
+        skips = {"llvm-mingw": ("i686-w64-mingw32/", "share/"), "cmake": ("doc/",), "ninja": ()}
+    else:
+        layouts = {"zig": ("zig-1/", ["zig", "lib/libc/x.h", "doc/langref.html"]), "cmake": ("cmake-1-linux-x86_64/", ["bin/cmake", "doc/z.html"]), "ninja": ("", ["ninja"])}
+        skips = {"zig": ("doc/",), "cmake": ("doc/",), "ninja": ()}
     pins = []
     for name, (top_dir, files) in layouts.items():
-        z = src / f"{name}.zip"
-        digest = make_zip(z, {top_dir + f: f"{name}:{f}".encode() for f in files})
-        pins.append({"name": name, "mib": 1, "strip": bool(top_dir), "url": z.as_uri(), "sha256": digest,
-                     "skip": ("i686-w64-mingw32/", "share/") if name == "llvm-mingw" else (("doc/",) if name == "cmake" else ())})
-    monkeypatch.setattr(top, "TOOLCHAIN_PINS", pins)
+        data = {top_dir + f: f"{name}:{f}".encode() for f in files}
+        if name == "ninja" or windows:
+            z = src / f"{name}.zip"
+            digest = make_zip(z, data)
+        else:
+            z = src / f"{name}.tar.gz"
+            digest = make_tar(z, data)
+        pins.append({"name": name, "mib": 1, "strip": bool(top_dir), "url": z.as_uri(), "sha256": digest, "skip": skips[name]})
+    monkeypatch.setattr(top, "TOOLCHAIN_PINS", {"windows": pins if windows else [], "linux": [] if windows else pins})
     monkeypatch.setenv("TOP_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(top, "bootstrap_supported", lambda: True)
     return pins
 
 
+@pytest.fixture
+def linux_pins(tmp_path, monkeypatch):
+    return os_pins(monkeypatch, tmp_path, windows=False)
+
+
+@pytest.fixture
+def windows_pins(tmp_path, monkeypatch):
+    return os_pins(monkeypatch, tmp_path, windows=True)
+
+
+def no_system_tools(monkeypatch):
+    monkeypatch.setattr(top, "which", lambda *n: None)
+    monkeypatch.setattr(top, "cxx_compiler", lambda: None)
+
+
 def test_pins_are_well_formed():
-    assert [p["name"] for p in top.TOOLCHAIN_PINS] == ["llvm-mingw", "cmake", "ninja"]
-    for p in top.TOOLCHAIN_PINS:
-        assert p["url"].startswith("https://github.com/") and p["url"].endswith(".zip")
-        assert len(p["sha256"]) == 64 and int(p["sha256"], 16) >= 0
+    assert [p["name"] for p in top.TOOLCHAIN_PINS["windows"]] == ["llvm-mingw", "cmake", "ninja"]
+    assert [p["name"] for p in top.TOOLCHAIN_PINS["linux"]] == ["zig", "cmake", "ninja"]
+    for pins in top.TOOLCHAIN_PINS.values():
+        for p in pins:
+            assert p["url"].startswith(("https://github.com/", "https://ziglang.org/")) and p["url"].endswith((".zip", ".tar.gz", ".tar.xz"))
+            assert len(p["sha256"]) == 64 and int(p["sha256"], 16) >= 0 and p["mib"] >= 1
 
 
 def test_download_verifies_the_checksum_and_deletes_a_mismatch(tmp_path):
@@ -72,7 +120,22 @@ def test_unpack_strips_the_top_folder_skips_and_refuses_escapes(tmp_path):
     assert not (tmp_path / "evil").exists()
 
 
-def test_install_makes_a_ready_toolchain_only_in_the_cache(tmp_path, fake_pins):
+@pytest.mark.skipif(os.name == "nt", reason="file modes")
+def test_unpack_a_tar_keeps_the_executable_bit_and_refuses_links(tmp_path):
+    t = tmp_path / "a.tar.gz"
+    make_tar(t, {"top/bin/tool": b"x", "top/lib/data": b"d", "top/doc/skip": b"s", "top/../../evil": b"e"})
+    dest = tmp_path / "d"
+    top.unpack_pin(t, {"name": "a", "strip": True, "skip": ("doc/",)}, dest)
+    assert sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()) == ["bin/tool", "lib/data"]
+    assert os.access(dest / "bin" / "tool", os.X_OK) and not os.access(dest / "lib" / "data", os.X_OK)
+    assert not (tmp_path / "evil").exists()
+    linked = tmp_path / "l.tar.gz"
+    make_tar(linked, {"top/a": b"a"}, links={"top/b": "/etc/passwd"})
+    with pytest.raises(top.TopError, match="link"):
+        top.unpack_pin(linked, {"name": "l", "strip": True, "skip": ()}, tmp_path / "l")
+
+
+def test_install_on_windows_makes_a_ready_toolchain_only_in_the_cache(tmp_path, windows_pins):
     assert not top.portable_ready()
     top.install_portable_toolchain()
     assert top.portable_ready()
@@ -83,121 +146,192 @@ def test_install_makes_a_ready_toolchain_only_in_the_cache(tmp_path, fake_pins):
     assert sorted(p.name for p in (tmp_path / "cache").iterdir()) == ["toolchain"]   # no downloads or partial folders left behind
 
 
-def test_a_failed_download_installs_nothing_and_keeps_a_ready_toolchain(tmp_path, fake_pins, monkeypatch):
+@pytest.mark.skipif(os.name == "nt", reason="shell wrappers")
+def test_install_on_linux_writes_wrappers_around_zig_and_runs_them(tmp_path, linux_pins):
     top.install_portable_toolchain()
-    bad = [dict(p) for p in fake_pins]
+    assert top.portable_ready()
+    p = top.portable_paths()
+    assert all(os.access(p[k], os.X_OK) for k in ("zig", "cc", "cxx", "ar", "ranlib", "cmake", "ninja"))
+    assert not (top.toolchain_dir() / "zig" / "doc").exists()
+    # The wrappers call `zig <subcommand>` found relative to themselves: a stand-in zig that echoes its arguments shows which.
+    (p["zig"]).write_text("#!/bin/sh\necho \"$@\"\n")
+    import subprocess
+    out = {k: subprocess.run([str(p[k]), "a b", "-c"], capture_output=True, text=True).stdout.strip() for k in ("cc", "cxx", "ar", "ranlib")}
+    assert out == {"cc": "cc a b -c", "cxx": "c++ a b -c", "ar": "ar a b -c", "ranlib": "ranlib a b -c"}
+    assert sorted(x.name for x in (tmp_path / "cache").iterdir()) == ["toolchain"]
+
+
+def test_a_failed_download_installs_nothing_and_keeps_a_ready_toolchain(tmp_path, windows_pins, monkeypatch):
+    top.install_portable_toolchain()
+    bad = [dict(p) for p in windows_pins]
     bad[2]["sha256"] = "0" * 64
-    monkeypatch.setattr(top, "TOOLCHAIN_PINS", bad)
+    monkeypatch.setattr(top, "TOOLCHAIN_PINS", {"windows": bad, "linux": []})
     assert not top.portable_ready()               # other pins: the stamp no longer matches
     with pytest.raises(top.TopError, match="pinned SHA-256"):
         top.install_portable_toolchain()
-    monkeypatch.setattr(top, "TOOLCHAIN_PINS", fake_pins)
+    monkeypatch.setattr(top, "TOOLCHAIN_PINS", {"windows": windows_pins, "linux": []})
     assert top.portable_ready()                   # the earlier install is untouched
     assert [p.name for p in (tmp_path / "cache").iterdir()] == ["toolchain"]
 
 
-def test_a_toolchain_missing_a_tool_is_refused(tmp_path, fake_pins, monkeypatch):
-    pins = [dict(p) for p in fake_pins]
+def test_a_toolchain_missing_a_tool_is_refused(tmp_path, windows_pins, monkeypatch):
+    pins = [dict(p) for p in windows_pins]
     z = tmp_path / "empty.zip"
     pins[2]["sha256"] = make_zip(z, {"readme": b"no ninja here"})
     pins[2]["url"] = z.as_uri()
-    monkeypatch.setattr(top, "TOOLCHAIN_PINS", pins)
+    monkeypatch.setattr(top, "TOOLCHAIN_PINS", {"windows": pins, "linux": []})
     with pytest.raises(top.TopError, match="lacks ninja"):
         top.install_portable_toolchain()
     assert not top.portable_ready()
 
 
-def windows_without_tools(monkeypatch, tool=False):
-    monkeypatch.setattr(top, "WINDOWS", True)
-    monkeypatch.setattr(top, "bootstrap_supported", lambda: True)
-    monkeypatch.setattr(top, "which", lambda *n: "cmake.exe" if tool else None)
-    monkeypatch.setattr(top, "cxx_compiler", lambda: "MSVC" if tool else None)
-
-
-def test_system_tools_win_over_the_portable_toolchain(monkeypatch, fake_pins):
-    windows_without_tools(monkeypatch, tool=True)
-    tc = top.select_toolchain(bootstrap=True)
-    assert (tc.kind, tc.cmake, tc.configure, tc.build) == ("system", "cmake", [], ["--config", "Release"])
-    assert not top.portable_ready()
-
-
-def test_missing_tools_on_windows_ask_for_consent_and_download_nothing(monkeypatch, fake_pins, tmp_path):
-    windows_without_tools(monkeypatch)
-    with pytest.raises(top.TopError, match="--bootstrap-toolchain"):
-        top.select_toolchain(bootstrap=False)
+def test_a_working_system_toolchain_wins_and_nothing_is_downloaded(monkeypatch, linux_pins, tmp_path):
+    monkeypatch.setattr(top, "which", lambda *n: "/usr/bin/cmake")
+    monkeypatch.setattr(top, "cxx_compiler", lambda: "/usr/bin/c++")
+    monkeypatch.setattr(top, "system_toolchain_problem", lambda: None)
+    tc = top.select_toolchain()
+    assert (tc.kind, tc.cmake, tc.configure) == ("system", "cmake", [])
     assert not (tmp_path / "cache").exists()
 
 
-def test_consent_downloads_and_a_later_prepare_reuses_it(monkeypatch, fake_pins, tmp_path):
-    windows_without_tools(monkeypatch)
-    tc = top.select_toolchain(bootstrap=True)
+def test_a_system_toolchain_that_does_not_build_is_replaced_by_the_download(monkeypatch, linux_pins, capsys):
+    monkeypatch.setattr(top, "which", lambda *n: "/usr/bin/cmake")
+    monkeypatch.setattr(top, "cxx_compiler", lambda: "/usr/bin/c++")
+    monkeypatch.setattr(top, "system_toolchain_problem", lambda: "fatal error: cstdio: No such file or directory")
+    tc = top.select_toolchain()
+    assert tc.kind == "portable"
+    assert "do not build a test program (fatal error: cstdio" in capsys.readouterr().out
+
+
+def test_missing_tools_download_the_toolchain_without_being_asked_and_a_later_prepare_reuses_it(monkeypatch, windows_pins, capsys):
+    no_system_tools(monkeypatch)
+    tc = top.select_toolchain()
+    out = capsys.readouterr().out
+    assert "downloading a portable build toolchain (3 MiB" in out
     paths = top.portable_paths()
     assert tc.kind == "portable" and tc.cmake == str(paths["cmake"])
     assert ["-G", "Ninja"] == tc.configure[:2] and "-DCMAKE_EXE_LINKER_FLAGS=-static" in tc.configure
-    assert f"-DCMAKE_CXX_COMPILER={paths['clangxx']}" in tc.configure
-    assert tc.env["PATH"].split(top.os.pathsep)[:3] == [str(paths["clang"].parent), str(paths["cmake"].parent), str(paths["ninja"].parent)]
+    assert f"-DCMAKE_CXX_COMPILER={paths['cxx']}" in tc.configure
+    assert tc.env["PATH"].split(os.pathsep)[:3] == [str(paths["cc"].parent), str(paths["cmake"].parent), str(paths["ninja"].parent)]
     monkeypatch.setattr(top, "install_portable_toolchain", lambda: pytest.fail("downloaded twice"))
-    assert top.select_toolchain(bootstrap=False).kind == "portable"
+    assert top.select_toolchain().kind == "portable"
 
 
-def test_linux_keeps_an_install_hint_and_never_downloads(monkeypatch, fake_pins, tmp_path):
-    monkeypatch.setattr(top, "WINDOWS", False)
+@pytest.mark.skipif(os.name == "nt", reason="shell wrappers")
+def test_the_linux_toolchain_compiles_with_zig_and_cleans_the_environment(monkeypatch, linux_pins, tmp_path):
+    no_system_tools(monkeypatch)
+    tc = top.select_toolchain()
+    p = top.portable_paths()
+    assert f"-DCMAKE_C_COMPILER={p['cc']}" in tc.configure and f"-DCMAKE_AR={p['ar']}" in tc.configure and f"-DCMAKE_RANLIB={p['ranlib']}" in tc.configure
+    assert not any("static" in a for a in tc.configure)
+    assert tc.env["ZIG_GLOBAL_CACHE_DIR"].startswith(str(tmp_path / "cache"))
+    assert tc.env["LD_LIBRARY_PATH"] is None and tc.env["LD_PRELOAD"] is None
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/appimage/usr/lib")
+    child = top.child_env(tc.env)
+    assert "LD_LIBRARY_PATH" not in child and child["ZIG_LOCAL_CACHE_DIR"] == tc.env["ZIG_LOCAL_CACHE_DIR"]
+
+
+def test_a_machine_without_a_portable_toolchain_gets_an_install_hint_and_no_download(monkeypatch, linux_pins, tmp_path):
+    no_system_tools(monkeypatch)
     monkeypatch.setattr(top, "bootstrap_supported", lambda: False)
-    monkeypatch.setattr(top, "which", lambda *n: None)
-    monkeypatch.setattr(top, "cxx_compiler", lambda: None)
-    with pytest.raises(top.TopError, match="top doctor"):
-        top.select_toolchain(bootstrap=False)
     with pytest.raises(top.TopError, match="package manager"):
-        top.select_toolchain(bootstrap=True)
+        top.select_toolchain()
     assert not (tmp_path / "cache").exists()
 
 
-def test_doctor_offers_the_download_on_windows_and_says_ready_after_it(monkeypatch, fake_pins, tmp_path):
-    windows_without_tools(monkeypatch)
+@pytest.mark.skipif(not shutil.which("cmake") or os.name == "nt", reason="needs cmake; the Visual Studio generator ignores CC and CXX")
+def test_a_compiler_that_does_not_exist_is_found_by_the_probe_not_half_way_through_a_build(monkeypatch):
+    monkeypatch.setenv("CXX", "/nonexistent/c++")
+    monkeypatch.setenv("CC", "/nonexistent/cc")
+    assert top.system_toolchain_problem()
+
+
+def test_doctor_says_ready_and_names_the_download_when_there_is_no_cmake(monkeypatch, linux_pins, tmp_path):
+    no_system_tools(monkeypatch)
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
+    monkeypatch.setattr(top, "sdl2_prefix", lambda: tmp_path)
     state, notes = top.platform_readiness("ps1", tmp_path)
-    assert state == "needs-download" and any("--bootstrap-toolchain" in n for n in notes)
+    assert state == "ready" and any("downloads a portable build toolchain by itself (3 MiB" in n for n in notes)
+    assert not any("bootstrap" in n for n in notes)
     top.install_portable_toolchain()
     state, notes = top.platform_readiness("ps1", tmp_path)
-    assert state == "ready" and any("portable toolchain" in n for n in notes)
+    assert state == "ready" and any("downloaded earlier" in n for n in notes)
 
 
-def test_doctor_on_linux_without_cmake_stays_missing(monkeypatch, tmp_path):
-    monkeypatch.setattr(top, "WINDOWS", False)
+def test_doctor_without_a_portable_toolchain_for_this_machine_stays_missing(monkeypatch, linux_pins, tmp_path):
+    no_system_tools(monkeypatch)
     monkeypatch.setattr(top, "bootstrap_supported", lambda: False)
-    monkeypatch.setattr(top, "which", lambda *n: None)
-    monkeypatch.setattr(top, "cxx_compiler", lambda: None)
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
+    monkeypatch.setattr(top, "sdl2_prefix", lambda: tmp_path)
     state, notes = top.platform_readiness("psp", tmp_path)
-    assert state == "missing" and "cmake 3.20" in notes[-1] and not any("bootstrap" in n for n in notes)
+    assert state == "missing" and "cmake 3.20" in notes[-1]
 
 
-def test_prepare_ps_runs_the_portable_cmake_with_its_environment(monkeypatch, fake_pins, tmp_path):
+def test_doctor_on_linux_is_missing_without_any_sdl2(monkeypatch, linux_pins, tmp_path):
+    no_system_tools(monkeypatch)
+    monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
+    monkeypatch.setattr(top, "sdl2_prefix", lambda: None)
+    monkeypatch.setattr(top, "sdl2_installed", lambda: False)
+    state, notes = top.platform_readiness("psp", tmp_path)
+    assert state == "missing" and "SDL2" in notes[-1]
+
+
+def test_an_sdl2_with_only_dummy_drivers_is_refused_and_a_real_one_is_not():
+    video, audio = top.sdl_drivers("video: offscreen dummy evdev\naudio: disk dummy\n")
+    assert (video, audio) == (["offscreen", "dummy", "evdev"], ["disk", "dummy"])
+    problems = top.sdl_driver_problems(video, audio)
+    assert len(problems) == 2 and "no window" in problems[0] and "silent" in problems[1]
+    assert top.sdl_driver_problems(*top.sdl_drivers("video: x11 wayland KMSDRM offscreen dummy\naudio: pulseaudio alsa pipewire dsp disk dummy\n")) == []
+    assert len(top.sdl_driver_problems(["wayland"], ["dummy", "disk"])) == 1       # a window but no sound is refused too
+    assert top.sdl_driver_problems(["x11"], ["alsa"]) == []
+
+
+def test_sdl2_comes_from_the_archive_folder_on_linux_and_is_downloaded_elsewhere(monkeypatch, tmp_path):
+    sdl = tmp_path / "sdl2"
+    (sdl / "lib" / "cmake" / "SDL2").mkdir(parents=True)
+    monkeypatch.setenv("TOP_SDL2_DIR", str(sdl))
+    monkeypatch.setattr(top, "LINUX", True)
+    assert top.sdl_cmake_args() == [f"-DCMAKE_PREFIX_PATH={sdl}", "-DPS2RT_FETCH_SDL=OFF"]   # a build that fetched SDL2 would have no window driver
+    monkeypatch.setattr(top, "LINUX", False)
+    assert top.sdl_cmake_args() == ["-DPS2RT_FETCH_SDL=ON"]
+
+
+def test_prepare_ps_selects_the_toolchain_checks_sdl_first_and_runs_the_portable_cmake(monkeypatch, windows_pins, tmp_path):
     """The commands of a PlayStation prepare: absolute cmake, Ninja and clang from the cache, PATH with them first, no --config."""
-    windows_without_tools(monkeypatch)
+    no_system_tools(monkeypatch)
     disc = tmp_path / "game.cue"
     disc.write_bytes(b"")
     calls = []
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path / "ps2")
     monkeypatch.setattr(top, "run_cmd", lambda cmd, env=None, cwd=None, quiet_ok=False: calls.append((cmd, env)))
+    checked = []
+    monkeypatch.setattr(top, "check_sdl2", lambda tc, work: checked.append((tc.kind, work)))
     exe = tmp_path / "built.exe"
     exe.write_bytes(b"exe")
     monkeypatch.setattr(top, "find_built", lambda build, name: exe)
-    a = type("A", (), dict(bootstrap_toolchain=True, jobs=2, module_file=None, keep_build=False))()
+    a = type("A", (), dict(jobs=2, module_file=None, keep_build=False))()
     c = {"profile": "ps1-jp", "file": str(disc), "platform": "ps1"}
     data = tmp_path / "data"
     data.mkdir()
     installed, mode = top.prepare_ps(c, data, a, "ps1")
     assert mode == "generated" and installed.read_bytes() == b"exe"
+    assert checked == [("portable", data / "build")]
     cmakes = [cmd for cmd, env in calls if str(cmd[0]) == str(top.portable_paths()["cmake"])]
     assert len(cmakes) == 4 and all("--config" not in cmd for cmd in cmakes)
     assert all("-G" in cmd for cmd in cmakes if "--build" not in cmd)
-    assert all(env["PATH"].startswith(str(top.portable_paths()["clang"].parent)) for cmd, env in calls if env)
+    assert all(env["PATH"].startswith(str(top.portable_paths()["cc"].parent)) for cmd, env in calls if env)
+    assert "-DPS2RT_FETCH_SDL=ON" in cmakes[2]
 
 
-# ---------------------------------------------------------------- tools/win_toolchain_check.py
+def test_the_launcher_manifest_announces_the_download_and_there_is_no_consent_flag():
+    import json
+    m = json.loads((ROOT / "packaging" / "recomplauncher.json").read_text())
+    assert "bootstrap" not in json.dumps(m) and "MiB" in m["prepare"]["label"]
+    with pytest.raises(SystemExit):
+        top.main(["prepare", "x.iso", "--bootstrap-toolchain"])
 
-import win_toolchain_check as wtc  # noqa: E402
+
+# ---------------------------------------------------------------- tools/toolchain_check.py
 
 OBJDUMP = """
 The Import Tables:
@@ -211,22 +345,44 @@ The Import Tables:
 
 
 def test_imports_are_listed_once_and_runtimes_are_found():
-    dlls = wtc.imported_dlls(OBJDUMP)
+    dlls = tcc.imported_dlls(OBJDUMP)
     assert dlls == ["KERNEL32.dll", "api-ms-win-crt-stdio-l1-1-0.dll", "VCRUNTIME140.dll", "MSVCP140.dll", "libc++.dll"]
-    assert wtc.runtime_imports(dlls) == ["VCRUNTIME140.dll", "MSVCP140.dll", "libc++.dll"]
+    assert tcc.runtime_imports(dlls) == ["VCRUNTIME140.dll", "MSVCP140.dll", "libc++.dll"]
 
 
 def test_system_libraries_and_the_universal_crt_are_not_runtimes():
     ok = ["KERNEL32.dll", "USER32.dll", "WINMM.dll", "SETUPAPI.dll", "ole32.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "ucrtbase.dll"]
-    assert wtc.runtime_imports(ok) == []
-    assert wtc.runtime_imports(["libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"]) == ["libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"]
-
-
-def test_the_checker_refuses_to_run_off_windows(monkeypatch, capsys):
-    monkeypatch.setattr(top, "WINDOWS", False)
-    assert wtc.main(["probe"]) == 2
+    assert tcc.runtime_imports(ok) == []
+    assert tcc.runtime_imports(["libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"]) == ["libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"]
 
 
 def test_dumpbin_output_is_read_too():
     out = "Dump of file a.exe\n\n  Section contains the following imports:\n\n    KERNEL32.dll\n             140012000 Import Address Table\n\n    VCRUNTIME140.dll\n"
-    assert wtc.imported_dlls(out) == ["KERNEL32.dll", "VCRUNTIME140.dll"]
+    assert tcc.imported_dlls(out) == ["KERNEL32.dll", "VCRUNTIME140.dll"]
+
+
+LDD = """\tlinux-vdso.so.1 (0x00007ffd)
+\tlibm.so.6 => /lib64/libm.so.6 (0x00007f)
+\tlibstdc++.so.6 => /lib64/libstdc++.so.6 (0x00007f)
+\tlibc.so.6 => /lib64/libc.so.6 (0x00007f)
+\tlibgcc_s.so.1 => not found
+\t/lib64/ld-linux-x86-64.so.2 (0x00007f)
+"""
+
+
+def test_only_the_c_library_may_be_needed_by_a_linux_player():
+    libs = tcc.needed_libraries(LDD)
+    assert libs == ["linux-vdso.so.1", "libm.so.6", "libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "ld-linux-x86-64.so.2"]
+    assert tcc.runtime_libraries(libs) == ["libstdc++.so.6", "libgcc_s.so.1"]
+    assert tcc.runtime_libraries(["libm.so.6", "libc.so.6", "libdl.so.2", "libpthread.so.0"]) == []
+
+
+def test_the_checker_refuses_a_machine_without_a_portable_toolchain(monkeypatch):
+    monkeypatch.setattr(top, "bootstrap_supported", lambda: False)
+    assert tcc.main(["probe"]) == 2
+
+
+def test_the_windows_import_listing_is_refused_off_windows(monkeypatch):
+    monkeypatch.setattr(top, "bootstrap_supported", lambda: True)
+    monkeypatch.setattr(top, "WINDOWS", False)
+    assert tcc.main(["imports", "a.exe"]) == 2

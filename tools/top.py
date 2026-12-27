@@ -4,7 +4,7 @@
     top identify <file>              which release a ROM or disc image is (read-only)
     top doctor [<file>|--platform P] checks the machine: toolchain, disk, memory, engine sources
     top prepare <file>               builds the player for that image on this machine (nothing is written next to it)
-                                     [--bootstrap-toolchain: Windows, no cmake or compiler: download a portable one first]
+                                     (PlayStation and PSP without a working cmake and C++ compiler: downloads a pinned portable one by itself)
     top run <file> [options] [-- runner options]   starts the prepared game
 
 The platform (Super Famicom, Game Boy Advance, PlayStation, PSP) comes from the file. Everything the game derives from
@@ -22,6 +22,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
 import urllib.request
 import zipfile
@@ -34,6 +36,7 @@ sys.path.insert(0, str(HERE))
 import dump_identify as di  # noqa: E402
 
 WINDOWS = os.name == "nt"
+LINUX = sys.platform.startswith("linux")
 EXE = ".exe" if WINDOWS else ""
 PLATFORM_NAMES = {"sfc": "Super Famicom", "gba": "Game Boy Advance", "ps1": "PlayStation", "psp": "PlayStation Portable"}
 EXPECTED_EXT = {".sfc": "sfc", ".smc": "sfc", ".gba": "gba", ".cue": "ps1", ".bin": "ps1", ".iso": None, ".img": None}
@@ -53,23 +56,41 @@ class TopError(Exception):
     pass
 
 
-# The portable toolchain `top prepare --bootstrap-toolchain` downloads on Windows when there is no cmake or no C++ compiler:
-# llvm-mingw (clang, lld, libc++, MinGW-w64 headers, UCRT), CMake and Ninja, every archive pinned by SHA-256. All three are
-# open source and come from their projects' GitHub releases; the player's executables link them statically (docs/product.md).
-# `skip` leaves out the members that a build for x86-64 Windows never reads; `strip` drops the archive's one top folder.
-TOOLCHAIN_PINS = [
-    {"name": "llvm-mingw", "mib": 182, "strip": True,
-     "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip",
-     "sha256": "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797",
-     "skip": ("i686-w64-mingw32/", "aarch64-w64-mingw32/", "armv7-w64-mingw32/", "share/", "doc/")},
-    {"name": "cmake", "mib": 54, "strip": True,
-     "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip",
-     "sha256": "146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d", "skip": ("doc/", "man/")},
-    {"name": "ninja", "mib": 1, "strip": False,
-     "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
-     "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65", "skip": ()},
-]
-TOOLCHAIN_NEEDS_GIB = 2.5   # downloads (kept until verified, then removed) plus the unpacked tools
+# The portable toolchain `top prepare` downloads, by itself, when this computer has no cmake and C++ compiler that build a test
+# program. Every archive is pinned by SHA-256 and comes from its project's own release page.
+#   Windows: llvm-mingw (clang, lld, libc++, MinGW-w64 headers, UCRT), CMake and Ninja; the executables link them statically.
+#   Linux:   Zig (clang and lld, libc++ and glibc stubs of its own: no system header, library or package is read), Kitware's CMake
+#            (static) and Ninja; the player's only dynamic dependency is the C library.
+# `skip` leaves out the members that a build never reads; `strip` drops the archive's one top folder; the format (zip or tar) is that of the URL.
+TOOLCHAIN_PINS = {
+    "windows": [
+        {"name": "llvm-mingw", "mib": 182, "strip": True,
+         "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip",
+         "sha256": "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797",
+         "skip": ("i686-w64-mingw32/", "aarch64-w64-mingw32/", "armv7-w64-mingw32/", "share/", "doc/")},
+        {"name": "cmake", "mib": 54, "strip": True,
+         "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip",
+         "sha256": "146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d", "skip": ("doc/", "man/")},
+        {"name": "ninja", "mib": 1, "strip": False,
+         "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+         "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65", "skip": ()},
+    ],
+    "linux": [
+        {"name": "zig", "mib": 52, "strip": True,
+         "url": "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz",
+         "sha256": "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239", "skip": ("doc/",)},
+        {"name": "cmake", "mib": 64, "strip": True,
+         "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-x86_64.tar.gz",
+         "sha256": "0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a",
+         "skip": ("doc/", "man/", "share/aclocal/", "share/bash-completion/", "share/emacs/", "share/vim/", "share/cmake-4.5/Help/", "bin/cmake-gui", "bin/ccmake")},
+        {"name": "ninja", "mib": 1, "strip": False,
+         "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
+         "sha256": "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6", "skip": ()},
+    ],
+}
+TOOLCHAIN_NEEDS_GIB = {"windows": 2.5, "linux": 1.5}   # downloads (kept until verified, then removed) plus the unpacked tools
+# Linux: cmake wants a program per compiler, Zig is one program with subcommands.
+ZIG_WRAPPERS = {"zig-cc": "cc", "zig-c++": "c++", "zig-ar": "ar", "zig-ranlib": "ranlib"}
 
 
 def version() -> str:
@@ -336,18 +357,27 @@ def cxx_compiler() -> str | None:
     return which("c++", "g++", "clang++")
 
 
-# ---------------------------------------------------------------- portable toolchain (Windows)
+# ---------------------------------------------------------------- toolchain
 
 class Toolchain(NamedTuple):
-    kind: str            # "system": cmake and a compiler found on this machine; "portable": the one downloaded into the cache
+    kind: str            # "system": cmake and a compiler of this machine that built a test program; "portable": the one downloaded into the cache
     cmake: str
-    env: dict            # extra environment of every build command
+    env: dict            # extra environment of every build command (a None value removes the variable)
     configure: list      # configure arguments choosing generator and compilers ([] for the system's default)
     build: list          # extra `cmake --build` arguments (--config Release for a multi-config generator)
 
 
 def bootstrap_supported() -> bool:
-    return WINDOWS and host_platform.machine().lower() in ("amd64", "x86_64")
+    """A portable toolchain exists for x86-64 Windows and x86-64 Linux (glibc)."""
+    return (WINDOWS or LINUX) and host_platform.machine().lower() in ("amd64", "x86_64")
+
+
+def toolchain_pins() -> list[dict]:
+    return TOOLCHAIN_PINS["windows" if WINDOWS else "linux"]
+
+
+def toolchain_mib() -> int:
+    return sum(p["mib"] for p in toolchain_pins())
 
 
 def toolchain_dir() -> Path:
@@ -355,14 +385,17 @@ def toolchain_dir() -> Path:
 
 
 def toolchain_stamp() -> str:
-    return hashlib.sha256(json.dumps([(p["name"], p["url"], p["sha256"]) for p in TOOLCHAIN_PINS]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([[(p["name"], p["url"], p["sha256"]) for p in toolchain_pins()], ZIG_WRAPPERS]).encode()).hexdigest()
 
 
 def portable_paths(root: Path | None = None) -> dict[str, Path]:
+    """The programs of the portable toolchain: cc and cxx are the C and C++ compilers (on Linux wrappers around `zig cc` and `zig c++`)."""
     root = root or toolchain_dir()
-    return {"clang": root / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang.exe",
-            "clangxx": root / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang++.exe",
-            "cmake": root / "cmake" / "bin" / "cmake.exe", "ninja": root / "ninja" / "ninja.exe"}
+    if WINDOWS:
+        return {"cc": root / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang.exe", "cxx": root / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang++.exe",
+                "cmake": root / "cmake" / "bin" / "cmake.exe", "ninja": root / "ninja" / "ninja.exe"}
+    return {"zig": root / "zig" / "zig", "cc": root / "bin" / "zig-cc", "cxx": root / "bin" / "zig-c++", "ar": root / "bin" / "zig-ar",
+            "ranlib": root / "bin" / "zig-ranlib", "cmake": root / "cmake" / "bin" / "cmake", "ninja": root / "ninja" / "ninja"}
 
 
 def portable_ready() -> bool:
@@ -388,7 +421,7 @@ def download(url: str, dest: Path, sha256: str, label: str) -> None:
                 done += len(chunk)
                 if total and done * 10 // total > mark:
                     mark = done * 10 // total
-                    say(f"  {label}: {mark * 10}% of {total >> 20} MiB")
+                    say(f"  {label}: {mark * 10}% of {max(total, 1) / 2**20:.1f} MiB")
     except OSError as e:
         dest.unlink(missing_ok=True)
         raise TopError(f"cannot download {url}: {e}") from e
@@ -398,21 +431,49 @@ def download(url: str, dest: Path, sha256: str, label: str) -> None:
 
 
 def unpack_pin(archive: Path, pin: dict, dest: Path) -> None:
-    """Unpack a verified zip into dest, left out what `skip` names and without the archive's top folder when `strip`."""
-    with zipfile.ZipFile(archive) as z:
-        for info in z.infolist():
-            if info.is_dir():
+    """Unpack a verified zip or tar into dest, left out what `skip` names and without the archive's top folder when `strip`.
+    Only regular files are written: a member that is a link, a device or outside dest is refused or left out."""
+    def target(name: str) -> Path | None:
+        parts = Path(name).parts
+        if pin["strip"]:
+            parts = parts[1:]
+        rel = "/".join(parts)
+        if not parts or ".." in parts or any(rel.startswith(sk) for sk in pin["skip"]):
+            return None
+        return dest.joinpath(*parts)
+
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                out = None if info.is_dir() else target(info.filename)
+                if out is None:
+                    continue
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info) as src, open(out, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        return
+    with tarfile.open(archive) as t:
+        for m in t:
+            if m.isdir():
                 continue
-            parts = Path(info.filename).parts
-            if pin["strip"]:
-                parts = parts[1:]
-            rel = "/".join(parts)
-            if not parts or ".." in parts or any(rel.startswith(sk) for sk in pin["skip"]):
+            if not m.isfile():
+                raise TopError(f"{pin['name']}: the archive holds a link or special file ({m.name}); nothing was installed")
+            out = target(m.name)
+            if out is None:
                 continue
-            out = dest.joinpath(*parts)
             out.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(info) as src, open(out, "wb") as dst:
+            with t.extractfile(m) as src, open(out, "wb") as dst:
                 shutil.copyfileobj(src, dst)
+            os.chmod(out, 0o755 if m.mode & 0o100 else 0o644)
+
+
+def write_zig_wrappers(stage: Path) -> None:
+    """cmake wants one program per compiler, archiver and indexer: tiny scripts around the subcommands of Zig, found relative to themselves."""
+    (stage / "bin").mkdir(exist_ok=True)
+    for name, sub in ZIG_WRAPPERS.items():
+        script = stage / "bin" / name
+        script.write_text(f'#!/bin/sh\nexec "$(dirname "$0")/../zig/zig" {sub} "$@"\n')
+        os.chmod(script, 0o755)
 
 
 def install_portable_toolchain() -> None:
@@ -420,23 +481,31 @@ def install_portable_toolchain() -> None:
     root = toolchain_dir()
     cache = root.parent
     cache.mkdir(parents=True, exist_ok=True)
-    if free_gib(cache) < TOOLCHAIN_NEEDS_GIB:
-        raise TopError(f"the toolchain needs about {TOOLCHAIN_NEEDS_GIB} GiB free in {cache}")
-    total = sum(p["mib"] for p in TOOLCHAIN_PINS)
-    say(f"downloading the portable toolchain ({total} MiB, SHA-256 pinned) into {root}")
+    need = TOOLCHAIN_NEEDS_GIB["windows" if WINDOWS else "linux"]
+    if free_gib(cache) < need:
+        raise TopError(f"the toolchain needs about {need} GiB free in {cache}")
+    pins = toolchain_pins()
+    mib = toolchain_mib()
+    say(f"this computer has no cmake and C++ compiler that work: downloading a portable build toolchain ({mib} MiB, SHA-256 pinned, once) into {root}")
+    launcher_line(f"warn downloading a build toolchain of {mib} MiB (once, kept in {cache})")
     stage = cache / "toolchain.partial"
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir()
     try:
-        for i, pin in enumerate(TOOLCHAIN_PINS):
-            launcher_line(f"progress {0.01 + 0.03 * i / len(TOOLCHAIN_PINS):.2f} Downloading {pin['name']}")
-            archive = stage / (pin["name"] + ".zip")
+        for i, pin in enumerate(pins):
+            launcher_line(f"progress {0.01 + 0.03 * i / len(pins):.2f} Downloading {pin['name']} ({pin['mib']} MiB)")
+            archive = stage / (pin["name"] + (".zip" if pin["url"].endswith(".zip") else ".tar"))
             download(pin["url"], archive, pin["sha256"], pin["name"])
             unpack_pin(archive, pin, stage / pin["name"])
             archive.unlink()
+        if not WINDOWS:
+            write_zig_wrappers(stage)
         missing = [n for n, p in portable_paths(stage).items() if not p.exists()]
         if missing:
             raise TopError(f"the downloaded toolchain lacks {', '.join(missing)}")
+        if not WINDOWS:
+            for n in ("ninja", "cmake"):
+                os.chmod(portable_paths(stage)[n], 0o755)
         (stage / "READY").write_text(toolchain_stamp() + "\n")
         shutil.rmtree(root, ignore_errors=True)
         stage.rename(root)
@@ -447,29 +516,147 @@ def install_portable_toolchain() -> None:
 
 def portable_toolchain() -> Toolchain:
     paths = portable_paths()
-    path = os.pathsep.join([str(paths["clang"].parent), str(paths["cmake"].parent), str(paths["ninja"].parent), os.environ.get("PATH", "")])
-    return Toolchain("portable", str(paths["cmake"]), {"PATH": path},
-                     ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={paths['ninja']}", f"-DCMAKE_C_COMPILER={paths['clang']}",
-                      f"-DCMAKE_CXX_COMPILER={paths['clangxx']}", "-DCMAKE_EXE_LINKER_FLAGS=-static"], [])
+    dirs = [paths["cc"].parent, paths["cmake"].parent, paths["ninja"].parent]
+    env: dict = {"PATH": os.pathsep.join([*map(str, dirs), os.environ.get("PATH", "")])}
+    configure = ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={paths['ninja']}", f"-DCMAKE_C_COMPILER={paths['cc']}", f"-DCMAKE_CXX_COMPILER={paths['cxx']}"]
+    if WINDOWS:
+        return Toolchain("portable", str(paths["cmake"]), env, configure + ["-DCMAKE_EXE_LINKER_FLAGS=-static"], [])
+    zig_cache = str(toolchain_dir().parent / "zig-cache")
+    # A launcher started from an AppImage leaks its LD_LIBRARY_PATH: these tools need nothing of it.
+    env.update({"ZIG_GLOBAL_CACHE_DIR": zig_cache, "ZIG_LOCAL_CACHE_DIR": zig_cache, "LD_LIBRARY_PATH": None, "LD_PRELOAD": None})
+    return Toolchain("portable", str(paths["cmake"]), env, configure + [f"-DCMAKE_AR={paths['ar']}", f"-DCMAKE_RANLIB={paths['ranlib']}"], [])
 
 
-def select_toolchain(bootstrap: bool) -> Toolchain:
-    """cmake and a C++ compiler of this machine; else the portable toolchain already in the cache; else (Windows, with the
-    player's explicit consent) download it."""
+PROBE_CMAKE = """cmake_minimum_required(VERSION 3.20)
+project(top_probe LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_executable(top_probe probe.cpp)
+"""
+PROBE_CPP = """#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <thread>
+#include <vector>
+int main() {
+  int total = 0;
+  std::thread t([&] { total = 41; });
+  t.join();
+  auto v = std::make_unique<std::vector<int>>(1, 1);
+  std::cout << "probe " << total + static_cast<int>(v->size()) << " " << std::filesystem::current_path().empty() << "\\n";
+  return total + static_cast<int>(v->size()) == 42 ? 0 : 1;
+}
+"""
+
+
+def system_toolchain_problem() -> str | None:
+    """None when the cmake and the C++ compiler of this machine configure, build and run a small C++17 program (threads, filesystem), else
+    the reason. A compiler without its standard library, a cmake older than 3.20 or a missing `make` is found here, not half-way through a build."""
+    with tempfile.TemporaryDirectory(prefix="top-probe-") as tmp:
+        src, build = Path(tmp) / "src", Path(tmp) / "build"
+        src.mkdir()
+        (src / "CMakeLists.txt").write_text(PROBE_CMAKE)
+        (src / "probe.cpp").write_text(PROBE_CPP)
+        steps = [["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release"], ["cmake", "--build", build, "--config", "Release"]]
+        for cmd in steps:
+            try:
+                r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=600)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return str(e)
+            if r.returncode != 0:
+                lines = [l.strip() for l in (r.stderr + r.stdout).splitlines() if l.strip()]
+                return " / ".join(lines[-3:]) if lines else f"{cmd[0]} exit status {r.returncode}"
+        try:
+            exe = find_built(build, "top_probe")
+            if subprocess.run([str(exe)], capture_output=True, timeout=60).returncode != 0:
+                return "the test program built but does not run correctly"
+        except (OSError, subprocess.TimeoutExpired, TopError) as e:
+            return f"the test program does not run: {e}"
+    return None
+
+
+def select_toolchain() -> Toolchain:
+    """The cmake and C++ compiler of this machine when they build a test program; else the portable toolchain of the cache, downloaded
+    first when it is not there (Windows and Linux on x86-64). Nothing is asked of the player."""
+    why = "cmake and a C++ compiler are not installed"
     if which("cmake") and cxx_compiler():
-        return Toolchain("system", "cmake", {}, [], ["--config", "Release"] if WINDOWS else [])
-    if bootstrap_supported():
-        if portable_ready():
-            return portable_toolchain()
-        if bootstrap:
-            install_portable_toolchain()
-            return portable_toolchain()
-        raise TopError("cmake and a C++ compiler are missing. Allow `top` to download a portable toolchain "
-                       f"({sum(p['mib'] for p in TOOLCHAIN_PINS)} MiB, pinned, into {toolchain_dir()}; nothing else on this computer changes) "
-                       "by running `top prepare <image> --bootstrap-toolchain` once, or install Visual Studio Build Tools and cmake yourself")
-    if bootstrap:
-        raise TopError("--bootstrap-toolchain is for Windows on x86-64; here install cmake and a C++17 compiler (g++ or clang++) with your package manager")
-    raise TopError("cmake, a C++ compiler and the ps2recomp sources are needed: run `top doctor`")
+        problem = system_toolchain_problem()
+        if not problem:
+            return Toolchain("system", "cmake", {}, [], ["--config", "Release"] if WINDOWS else [])
+        why = f"the cmake and C++ compiler of this computer do not build a test program ({problem})"
+    if not bootstrap_supported():
+        raise TopError(f"{why}, and a portable toolchain exists only for x86-64 Windows and Linux: install cmake 3.20+ and a C++17 compiler (g++ or clang++) with your package manager")
+    say(f"note: {why}: using a portable toolchain")
+    if not portable_ready():
+        install_portable_toolchain()
+    return portable_toolchain()
+
+
+# ---------------------------------------------------------------- SDL2 on Linux
+
+# Linux: the window and the sound must work on the player's desktop without a -devel package, and an SDL2 that was built
+# without the video and audio libraries opens a player with neither (a dummy video, silent). The release archive carries a
+# static SDL2 (sdl2/, built by scripts/build-sdl2.sh with every backend loaded at run time with dlopen); `prepare` refuses any
+# SDL2 that lacks a real driver. Elsewhere SDL2 is downloaded and built by the PlayStation and PSP build (Windows and macOS
+# have their window and sound system in the OS).
+SDL_VIDEO_DRIVERS = ("x11", "wayland")
+SDL_AUDIO_DRIVERS = ("pulseaudio", "pipewire", "alsa")
+
+
+def sdl2_prefix() -> Path | None:
+    """The SDL2 of a release archive ($TOP_SDL2_DIR, else sdl2/ next to scripts/); None in a development tree."""
+    cands = ([Path(os.environ["TOP_SDL2_DIR"])] if os.environ.get("TOP_SDL2_DIR") else []) + [ROOT / "sdl2"]
+    return next((c for c in cands if (c / "lib" / "cmake" / "SDL2").is_dir()), None)
+
+
+def sdl_cmake_args() -> list[str]:
+    if not LINUX:
+        return ["-DPS2RT_FETCH_SDL=ON"]
+    prefix = sdl2_prefix()
+    return ([f"-DCMAKE_PREFIX_PATH={prefix}"] if prefix else []) + ["-DPS2RT_FETCH_SDL=OFF"]
+
+
+def sdl_drivers(out: str) -> tuple[list[str], list[str]]:
+    """(video, audio) drivers from the output of tools/sdl_probe."""
+    found = {"video": [], "audio": []}
+    for line in out.splitlines():
+        kind, _, names = line.partition(":")
+        if kind in found:
+            found[kind] = names.split()
+    return found["video"], found["audio"]
+
+
+def sdl_driver_problems(video: list[str], audio: list[str]) -> list[str]:
+    """What an SDL2 with these drivers cannot do: a player linked to one with only dummy, offscreen or disk drivers runs with no window or no sound."""
+    problems = []
+    if not set(video) & set(SDL_VIDEO_DRIVERS):
+        problems.append(f"no real video driver ({', '.join(SDL_VIDEO_DRIVERS)}; it has {' '.join(video) or 'none'}): the player would have no window")
+    if not set(audio) & set(SDL_AUDIO_DRIVERS):
+        problems.append(f"no real audio driver ({', '.join(SDL_AUDIO_DRIVERS)}; it has {' '.join(audio) or 'none'}): the player would be silent")
+    return problems
+
+
+def check_sdl2(tc: Toolchain, work: Path) -> None:
+    """Linux: build tools/sdl_probe against the SDL2 the player will link and refuse one that has no real video or audio driver."""
+    if not LINUX:
+        return
+    prefix = sdl2_prefix()
+    build = work / "sdl-probe"
+    args = [[tc.cmake, "-S", HERE / "sdl_probe", "-B", build, *tc.configure, "-DCMAKE_BUILD_TYPE=Release", *sdl_cmake_args()],
+            [tc.cmake, "--build", build, *tc.build]]
+    for cmd in args:
+        r = subprocess.run([str(c) for c in cmd], env=child_env(tc.env), capture_output=True, text=True)
+        if r.returncode != 0:
+            tail = " / ".join([l.strip() for l in (r.stderr or r.stdout).splitlines() if l.strip()][:3])
+            raise TopError("SDL2 is needed for the window and the sound and was not found or does not link"
+                           + (f" in {prefix}" if prefix else " (this tree has no sdl2/ folder, which a release archive carries, and no SDL2 development files are installed)")
+                           + f": {tail}")
+    r = subprocess.run([str(find_built(build, "sdl_probe"))], capture_output=True, text=True)
+    video, audio = sdl_drivers(r.stdout)
+    say(f"SDL2: video drivers {' '.join(video) or 'none'}; audio drivers {' '.join(audio) or 'none'}")
+    problems = sdl_driver_problems(video, audio)
+    if problems:
+        raise TopError("the SDL2 that would be linked has " + " and ".join(problems) + ". Use the release archive's sdl2/ folder (TOP_SDL2_DIR) or an SDL2 built with X11/Wayland and PulseAudio/PipeWire/ALSA")
 
 
 # ---------------------------------------------------------------- doctor
@@ -508,21 +695,29 @@ def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
     notes.append(f"cmake: {tool_version(['cmake', '--version'])}" if cmake else "cmake: not found")
     notes.append(f"C++ compiler: {cxx}" if cxx else "C++ compiler: not found")
     notes.append(f"ps2recomp sources: {ps2}" if ps2 else "ps2recomp sources: not found (a release archive carries them in engine/)")
-    if not cmake:
-        problems.append("cmake 3.20 or newer")
-    if not cxx:
-        problems.append("a C++17 compiler (" + ("Visual Studio Build Tools, 'Desktop development with C++'" if WINDOWS else "g++ or clang++") + ")")
     if not ps2:
         problems.append("the ps2recomp sources")
-    if not WINDOWS and not sdl2_installed():
-        notes.append("SDL2: not installed; the build downloads and builds its own (needs the network once)")
-    if bootstrap_supported() and (not cmake or not cxx) and ps2:
-        if portable_ready():
-            return "ready", notes + [f"portable toolchain: {toolchain_dir()} (downloaded earlier; prepare uses it)"]
-        mib = sum(p["mib"] for p in TOOLCHAIN_PINS)
-        return "needs-download", notes + [f"missing: {', '.join(problems)}",
-                                          f"`top prepare <image> --bootstrap-toolchain` downloads a pinned portable toolchain ({mib} MiB: llvm-mingw, CMake, Ninja) "
-                                          f"into {toolchain_dir()}; nothing else on this computer changes"]
+    problem = system_toolchain_problem() if cmake and cxx else "cmake and a C++ compiler are not installed"
+    if problem:
+        if cmake and cxx:
+            notes.append(f"the cmake and C++ compiler of this computer do not build a test program: {problem}")
+        if not bootstrap_supported():
+            problems.append("cmake 3.20+ and a C++17 compiler (" + ("Visual Studio Build Tools, 'Desktop development with C++'" if WINDOWS else "g++ or clang++") + "); "
+                            "a portable toolchain exists only for x86-64 Windows and Linux")
+        elif portable_ready():
+            notes.append(f"portable toolchain: {toolchain_dir()} (downloaded earlier; prepare uses it)")
+        else:
+            notes.append(f"prepare downloads a portable build toolchain by itself ({toolchain_mib()} MiB, SHA-256 pinned, once) into {toolchain_dir()}; nothing else on this computer changes")
+    else:
+        notes.append("toolchain: the cmake and C++ compiler of this computer build a test program; prepare uses them")
+    if LINUX:
+        prefix = sdl2_prefix()
+        if prefix:
+            notes.append(f"SDL2: {prefix} (static, X11 and Wayland, PulseAudio, PipeWire and ALSA loaded at run time)")
+        elif sdl2_installed():
+            notes.append("SDL2: the system's (prepare checks that it has a real video and audio driver)")
+        else:
+            problems.append("SDL2 (a release archive carries it in sdl2/; else install the SDL2 development files)")
     if problems:
         return "missing", notes + ["missing: " + ", ".join(problems)]
     return "ready", notes + [f"prepare generates C++ from the image and compiles it (about {disk_need} GiB scratch, {mem_need} GiB memory)"]
@@ -564,11 +759,20 @@ def cmd_doctor(a) -> int:
 
 # ---------------------------------------------------------------- prepare
 
+def child_env(extra: dict | None) -> dict:
+    """This environment plus `extra`; a None value removes the variable."""
+    full = dict(os.environ)
+    for k, v in (extra or {}).items():
+        if v is None:
+            full.pop(k, None)
+        else:
+            full[k] = v
+    return full
+
+
 def run_cmd(cmd: list, env: dict | None = None, cwd: Path | None = None, quiet_ok: bool = False) -> None:
     say("$ " + " ".join(str(c) for c in cmd))
-    full_env = dict(os.environ)
-    full_env.update(env or {})
-    r = subprocess.run([str(c) for c in cmd], env=full_env, cwd=cwd)
+    r = subprocess.run([str(c) for c in cmd], env=child_env(env), cwd=cwd)
     if r.returncode != 0:
         raise TopError(f"command failed ({r.returncode}): {' '.join(str(c) for c in cmd[:3])} ...")
 
@@ -648,7 +852,6 @@ def prepare_ps(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
     ps2 = engine_dir("ps2recomp")
     if not ps2:
         raise TopError("the ps2recomp sources are needed (engine/ps2recomp of a release archive): run `top doctor`")
-    tc = select_toolchain(a.bootstrap_toolchain)
     profile = c["profile"]
     cfg = ROOT / "config" / f"{profile}.cfg"
     if not cfg.exists():
@@ -659,6 +862,9 @@ def prepare_ps(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
     gen_name = "ps1-gen" if plat == "ps1" else "psp-gen"
     game_target = "top_ps1" if plat == "ps1" else "top_psp"
     shutil.rmtree(build, ignore_errors=True)
+    launcher_line("progress 0.01 Looking for a C++ toolchain")
+    tc = select_toolchain()
+    check_sdl2(tc, build)
 
     def cmake(*args):
         run_cmd([tc.cmake, *args], env=tc.env)
@@ -679,7 +885,7 @@ def prepare_ps(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
         run_cmd([gen, "-", out, "--iso", disc, "--config", cfg, "--namespace", "game", "--stats"], env=tc.env)
     launcher_line("progress 0.45 Compiling the game (the longest step)")
     cmake("-S", ROOT / plat, "-B", build / "game", *tc.configure, f"-DGENERATED_DIR={out}", f"-DPS2RECOMP_DIR={ps2}",
-          "-DCMAKE_BUILD_TYPE=Release", "-DPS2RT_FETCH_SDL=ON")
+          "-DCMAKE_BUILD_TYPE=Release", *sdl_cmake_args())
     cmake("--build", build / "game", f"-j{a.jobs}", "--target", game_target, *tc.build)
     installed = install_player(find_built(build / "game", game_target), data)
     if not a.keep_build:
@@ -810,8 +1016,6 @@ def main(argv: list[str]) -> int:
     s.add_argument("--harvest", action="store_true", help="GBA Europe, development tree: grow config/gba-eu.cover from scripted runs (about 8 minutes) and rebuild")
     s.add_argument("--force", action="store_true", help="prepare an image that is not in dumps.toml")
     s.add_argument("--module-file", help="PSP: a decrypted executable you supply (docs/psp.md)")
-    s.add_argument("--bootstrap-toolchain", action="store_true",
-                   help="Windows, PlayStation and PSP: when cmake or a C++ compiler is missing, download a pinned portable toolchain into the cache folder")
     s = sub.add_parser("run", help="start the prepared game")
     s.add_argument("file")
     s.add_argument("--data")

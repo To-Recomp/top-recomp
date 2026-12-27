@@ -41,11 +41,11 @@ Archive layout of v0.1.1 with this change (`scripts/package.sh windows`; `bin/` 
 
 | Check | Result |
 | --- | --- |
-| `top doctor --platform ps1` | `needs-download`, offers `top prepare <image> --bootstrap-toolchain` (237 MiB) |
-| `top prepare` of the PlayStation disc without the flag | refuses, writes nothing (no `%LOCALAPPDATA%\top-recomp`) |
-| `top prepare ... --bootstrap-toolchain` | downloads llvm-mingw, CMake and Ninja against their pinned SHA-256 into `%LOCALAPPDATA%\top-recomp\cache\toolchain`; PlayStation disc prepared, 2 min 45 s including the download |
-| `top prepare` of the PSP Full Voice Edition ISO (toolchain cached, no flag) | prepared in 2 min 41 s |
-| Imports of both `top-game.exe` (`llvm-objdump -p`, `tools/win_toolchain_check.py imports`) | only Windows' own DLLs (kernel32, user32, gdi32, winmm, setupapi, ole32, ...) and the universal C runtime (`api-ms-win-crt-*`); no vcruntime, msvcp, libc++, libgcc, libwinpthread |
+| `top doctor --platform ps1` | `needs-download`, offered `top prepare <image> --bootstrap-toolchain` (237 MiB). That consent flag no longer exists: `doctor` says `ready` and that `prepare` downloads the toolchain itself |
+| `top prepare` of the PlayStation disc without the flag | refused, wrote nothing (no `%LOCALAPPDATA%\top-recomp`). Since then `prepare` downloads the toolchain by itself |
+| `top prepare` (then with `--bootstrap-toolchain`) | downloaded llvm-mingw, CMake and Ninja against their pinned SHA-256 into `%LOCALAPPDATA%\top-recomp\cache\toolchain`; PlayStation disc prepared, 2 min 45 s including the download |
+| `top prepare` of the PSP Full Voice Edition ISO (toolchain cached) | prepared in 2 min 41 s |
+| Imports of both `top-game.exe` (`llvm-objdump -p`, `tools/toolchain_check.py imports`) | only Windows' own DLLs (kernel32, user32, gdi32, winmm, setupapi, ole32, ...) and the universal C runtime (`api-ms-win-crt-*`); no vcruntime, msvcp, libc++, libgcc, libwinpthread |
 | Running PlayStation player: loaded modules, PATH reduced to `C:\Windows\System32` | no `vcruntime140`, `msvcp140` or compiler runtime loaded (`msvcp_win.dll`, a Windows system file, is) |
 | PlayStation, 3 000 frames of scripted input, headless, picture/audio/cycle hash log and `.wav` | byte-identical to the Linux build of the same sources (sha256 of `hash.log` and `a.wav` equal) |
 | PSP Full Voice Edition, 3 000 frames of scripted input, headless | picture hash of every frame identical to Linux (3 000 lines); the `.wav` differs from Linux in 30 of 4.41 million samples by 1 LSB (floating point: the C runtime's math library is not glibc's) |
@@ -53,7 +53,7 @@ Archive layout of v0.1.1 with this change (`scripts/package.sh windows`; `bin/` 
 | `tools/window_test.ps1` on the console, PSP | window 960x544, picture, Enter changes it, F11 and back, close exits 0, 59.13 frames per second over 1 200 frames, 36 % of one core |
 
 The machine was cleaned afterwards (the test folder and `%LOCALAPPDATA%\top-recomp` removed).
-The Visual Studio build with `/MT` was not tried on this machine (it has no Visual Studio); on the CI runner (`windows-toolchain`) a probe program built with MSVC and that setting imports only `KERNEL32.dll`, and the portable-toolchain probe runs with a bare PATH. Not tested: Windows 7 and 8 (the universal C runtime is part of Windows 10 and later), ARM64 Windows, the launcher driving a first prepare (it cannot pass the consent flag: run `top prepare <image> --bootstrap-toolchain` once by hand, then the launcher uses the cached toolchain).
+The Visual Studio build with `/MT` was not tried on this machine (it has no Visual Studio); on the CI runner (`windows-toolchain`) a probe program built with MSVC and that setting imports only `KERNEL32.dll`, and the portable-toolchain probe runs with a bare PATH. Not tested: Windows 7 and 8 (the universal C runtime is part of Windows 10 and later), ARM64 Windows, the launcher driving a first prepare (it cannot pass the consent flag: run `top prepare <image>` once by hand, then the launcher uses the cached toolchain).
 
 ## PSP: generated code against the interpreter, and speed on the Windows machine
 

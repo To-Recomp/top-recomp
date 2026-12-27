@@ -2,7 +2,9 @@ name: CI
 
 # What runs without any game data, on Linux and Windows:
 #   python  - the tests of tools/ and of the `top` entry point, the documentation and manifest checks (tools/check_docs.py);
-#   windows-toolchain - the portable Windows toolchain (pins, download, static runtimes);
+#   windows-toolchain, linux-toolchain - the portable toolchain `top prepare` downloads when a machine has no working cmake and C++
+#             compiler (pins, download, a program built and run with it; Windows: static runtimes, Linux: only the C library, and
+#             the static SDL2 of the release archive with its X11, Wayland, PulseAudio, PipeWire and ALSA drivers);
 #   players - the Rust players (top-sfc, top-gba) built interpreter-only, their cargo tests, and a headless start of each on a
 #             synthetic ROM (tools/synth_rom.py, no game bytes).
 # The players depend on the engine repositories To-Recomp/snes-core and To-Recomp/nds-core (main), public, checked out next to
@@ -63,7 +65,7 @@ jobs:
           if ($LASTEXITCODE -ne 1 -or -not ($out -match "release: unknown")) { throw "identify through top.cmd gave exit status $LASTEXITCODE" }
           exit 0
 
-  # The pinned portable toolchain of `top prepare --bootstrap-toolchain` still downloads, matches its SHA-256 and builds a C++17 program
+  # The pinned portable toolchain that `top prepare` downloads on a Windows without cmake and compiler still downloads, matches its SHA-256 and builds a C++17 program
   # that runs with a bare PATH and imports no C or C++ runtime DLL; the same with the runner's Visual Studio (the /MT setting).
   windows-toolchain:
     runs-on: windows-latest
@@ -75,9 +77,36 @@ jobs:
       - name: Portable toolchain (llvm-mingw, CMake, Ninja)
         env:
           TOP_CACHE: ${{ runner.temp }}\top-cache
-        run: python tools/win_toolchain_check.py probe
+        run: python tools/toolchain_check.py probe
       - name: Visual Studio, static runtime
-        run: python tools/win_toolchain_check.py probe --system
+        run: python tools/toolchain_check.py probe --system
+
+  # The Linux toolchain (Zig, CMake, Ninja) downloads, matches its SHA-256 and builds a C++17 program that needs only the C library and
+  # runs with a bare PATH; then the SDL2 of the release archive (scripts/build-sdl2.sh) links with it and lists every real driver.
+  linux-toolchain:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Portable toolchain (Zig, CMake, Ninja)
+        env:
+          TOP_CACHE: ${{ runner.temp }}/top-cache
+        run: python tools/toolchain_check.py probe
+      - name: This machine's toolchain
+        run: python tools/toolchain_check.py probe --system
+      - name: SDL2 of the release archive
+        env:
+          TOP_CACHE: ${{ runner.temp }}/top-cache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libxxf86vm-dev
+          scripts/build-sdl2.sh "$RUNNER_TEMP/sdl2"
+          python tools/toolchain_check.py probe --sdl2 "$RUNNER_TEMP/sdl2"
 
   players:
     name: players (${{ matrix.os }})

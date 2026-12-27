@@ -28,7 +28,7 @@ Any other image is reported by `top identify` and refused by `top prepare` unles
 
 ## Play
 
-Requirements, per platform, are in `docs/product.md`; `top doctor` checks them on your machine. In short: **Super Famicom and Game Boy Advance play with nothing installed** (a prebuilt player for any dump; a Rust toolchain only adds the lifted build); **PlayStation and PSP need cmake and a C++17 compiler** (the generated code is compiled on your machine; on Windows `top prepare <image> --bootstrap-toolchain` downloads a portable one if you have none), plus a few GiB of scratch space and memory.
+Requirements, per platform, are in `docs/product.md`; `top doctor` checks them on your machine. In short: **Super Famicom and Game Boy Advance play with nothing installed** (a prebuilt player for any dump; a Rust toolchain only adds the lifted build); **PlayStation and PSP need nothing installed either** (the generated code is compiled on your machine with the cmake and C++ compiler it has, or, when there are none that work, with a portable toolchain that `top prepare` downloads by itself, once: 117 MiB on Linux, 237 MiB on Windows), plus a few GiB of scratch space and memory.
 
 ```sh
 scripts/top identify "Tales of Phantasia (Japan).sfc"     # which release is this file? (never writes)
@@ -37,7 +37,7 @@ scripts/top prepare "Tales of Phantasia (Japan).sfc"      # builds the player fo
 scripts/top run "Tales of Phantasia (Japan).sfc"          # plays; saves go to the data folder
 ```
 
-On Windows use `scripts\top.cmd`; a release archive bundles its own Python, a checkout needs Python 3.11+. (`scripts\top.ps1` does the same, but Windows refuses an unsigned script that came from a browser download: run `Unblock-File scripts\top.ps1` once, or use `top.cmd`.) A PlayStation image is given as its `.cue`, a PSP image as its `.iso`. `--data DIR` chooses the data folder (default `~/.local/share/top-recomp`, `%LOCALAPPDATA%\top-recomp` on Windows); `run` takes `--scale N`, `--fullscreen`, `--no-audio` where the platform's player supports them and says so where it does not; everything after `--` goes to the player. The To-Recomp launcher drives the same commands through `recomplauncher.json`.
+On Windows use `scripts\top.cmd`; a release archive (Linux or Windows) bundles its own Python, a checkout needs Python 3.11+. (`scripts\top.ps1` does the same, but Windows refuses an unsigned script that came from a browser download: run `Unblock-File scripts\top.ps1` once, or use `top.cmd`.) A PlayStation image is given as its `.cue`, a PSP image as its `.iso`. `--data DIR` chooses the data folder (default `~/.local/share/top-recomp`, `%LOCALAPPDATA%\top-recomp` on Windows); `run` takes `--scale N`, `--fullscreen`, `--no-audio` where the platform's player supports them and says so where it does not; everything after `--` goes to the player. The To-Recomp launcher drives the same commands through `recomplauncher.json`.
 
 Release archives (`top-recomp-<version>-linux|windows-x86_64`, with `SHA256SUMS`) hold the code to prepare the game, the prebuilt generic players and the docs, never game data. `docs/product.md` describes what is inside and why a PlayStation or PSP player must compile on your machine.
 
@@ -65,15 +65,16 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 
 ### Troubleshooting
 
-- `top: Python 3.11 or newer is needed`: install Python from python.org or your package manager (not needed with a Windows release archive).
-- `top doctor` says `missing: ...`: install what it names and run it again. PlayStation and PSP on Linux need cmake and a C++ compiler: `sudo apt install cmake g++` (Debian, Ubuntu), `sudo dnf install cmake gcc-c++` (Fedora); a Rust toolchain from rustup.rs is optional (SFC and GBA). On Windows `doctor` offers a portable toolchain instead (`top prepare <image> --bootstrap-toolchain`).
+- `top: Python 3.11 or newer is needed`: you run a checkout, not a release archive; install Python from python.org or your package manager.
+- `top doctor` says `missing: ...`: install what it names and run it again. A Rust toolchain from rustup.rs is optional (SFC and GBA). PlayStation and PSP need nothing: without a working cmake and C++ compiler `top prepare` downloads its own toolchain; only a machine other than x86-64 Windows or Linux has to install cmake and g++ or clang++ itself.
+- `top prepare` stops with `SDL2 ... no real video driver` or `no real audio driver`: the SDL2 it would link has no window or sound driver (a checkout without the archive's `sdl2/` folder, using a system SDL2 built for servers). Use the release archive.
 - `libasound.so.2: cannot open shared object file` or `top doctor` naming `libasound.so.2`: the prebuilt SFC and GBA players need the ALSA library even with `--no-audio` (`sudo apt install libasound2` or `libasound2t64`, `sudo dnf install alsa-lib`); desktop installs have it, a minimal server or container image does not.
 - `cargo: ... does not run` in `top doctor`: rustup is installed without a toolchain (`rustup default stable`). `top prepare` then installs the prebuilt player, as it does when the lifted build fails.
 - `not a Tales of Phantasia release` or `not in dumps.toml`: the file is another dump, a patched image, a `.bin` without its `.cue` or a different game. `top identify` shows what it found. Use the `.cue` of a PlayStation disc, not the `.bin`.
 - `the image's executable is encrypted`: Narikiri Dungeon X retail needs an executable decrypted by a third-party tool you run yourself (`--module-file`); the Full Voice Edition is handled without one.
 - No sound or no window on a machine without a device: `top run <file> --no-audio`; the PlayStation and PSP players take `-- --no-window` for a run without a window.
 - A build that stops with "less than 1 GiB free" or runs out of memory: free space in the data folder, or pass `--jobs 2`.
-- The PlayStation and PSP builds download SDL2 when it is not installed: they need the network once.
+- The first PlayStation or PSP `prepare` on a machine without a working cmake and C++ compiler needs the network for the toolchain download (117 MiB on Linux, 237 MiB on Windows, once); the Windows build also downloads SDL2.
 
 ## Known limits
 
