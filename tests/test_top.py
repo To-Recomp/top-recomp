@@ -72,7 +72,6 @@ def test_prepare_without_toolchain_installs_the_bundled_player_and_run_finds_it(
     fake_player.write_text("#!/bin/sh\n")
     monkeypatch.setattr(top, "bundled_player", lambda plat: fake_player)
     monkeypatch.setattr(top, "which", lambda *n: None)
-    monkeypatch.setattr(top, "missing_player_libs", lambda: [])
     data = tmp_path / "data"
     assert top.cmd_prepare(args(file=str(listed), data=str(data))) == 0
     rec = json.loads((data / "prepared.json").read_text())
@@ -100,7 +99,6 @@ def fake_cargo(tmp_path, monkeypatch, version_ok, build_ok):
     monkeypatch.setattr(top, "bundled_player", lambda plat: player)
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
     monkeypatch.setattr(top, "LIFTED_PROFILES", {"gba-us"})
-    monkeypatch.setattr(top, "missing_player_libs", lambda: [])
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake cargo is a shell script")
@@ -123,19 +121,6 @@ def test_doctor_says_a_cargo_that_does_not_run_is_not_a_toolchain(tmp_path, monk
     assert any("does not run" in n and "rustup default stable" in n for n in notes)
 
 
-def test_a_machine_without_the_sound_library_is_told_before_the_player_is_installed(tmp_path, listed, monkeypatch):
-    player = tmp_path / "top-gba"
-    player.write_text("#!/bin/sh\n")
-    monkeypatch.setattr(top, "bundled_player", lambda plat: player)
-    monkeypatch.setattr(top, "which", lambda *n: None)
-    monkeypatch.setattr(top, "missing_player_libs", lambda: ["libasound.so.2"])
-    state, notes = top.platform_readiness("gba", tmp_path)
-    assert state == "missing" and any("libasound.so.2" in n and "install" in n for n in notes)
-    with pytest.raises(top.TopError, match="libasound.so.2"):
-        top.cmd_prepare(args(file=str(listed), data=str(tmp_path / "data")))
-    assert not (tmp_path / "data" / "bin").exists()
-
-
 def test_a_translation_prepared_from_its_image_runs_from_the_same_image(tmp_path, monkeypatch):
     """The header of a fan translation says the retail release; only its hash says which profile it was prepared as."""
     image = tmp_path / "patched.gba"
@@ -148,7 +133,6 @@ def test_a_translation_prepared_from_its_image_runs_from_the_same_image(tmp_path
     player.write_text("#!/bin/sh\n")
     monkeypatch.setattr(top, "bundled_player", lambda plat: player)
     monkeypatch.setattr(top, "which", lambda *n: None)
-    monkeypatch.setattr(top, "missing_player_libs", lambda: [])
     data = tmp_path / "data"
     assert top.cmd_prepare(args(file=str(image), data=str(data))) == 0
     assert json.loads((data / "prepared.json").read_text())["profile"] == "gba-us-fan"

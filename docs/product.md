@@ -85,9 +85,21 @@ when there is no real video driver (X11, Wayland) or no real audio driver (Pulse
 development files under the same check, and fails when there are none. Windows and macOS download and build SDL2 in the same build (their window and sound
 systems are part of the OS).
 
-On Linux the prebuilt SFC/GBA players link the system's `libudev` (gamepads) and ALSA (`libasound.so.2`, audio) dynamically; a desktop distribution
-has them, a minimal container image does not (`top doctor` names the package). They open windows through X11 or Wayland libraries loaded at run time.
+The prebuilt SFC and GBA players are built without the winit window, cpal sound and gilrs pads (`--no-default-features`: their window, sound and gamepads come from `playerlib/`, whose SDL3 loads every window, sound and gamepad library at run time), so on Linux they need only the C library: no ALSA, no udev, no `-devel` package to build one either (`top prepare` passes `--no-default-features` when the archive has `playerlib/`). A development tree builds the default `plain-window` feature (winit, cpal, gilrs: it needs the ALSA and udev development files) and plays without the overlay.
 
+
+### The window of the SFC and GBA players: `playerlib/`
+
+The Rust players (`top-sfc`, `top-gba`) draw with winit and softbuffer, which cannot carry the overlay (a Dear ImGui menu over an SDL3 window with an OpenGL
+context). So `overlay-player/` builds `torec_player`: one shared library with a small C interface (`torec_player.h`) that holds SDL3 (static, its X11, Wayland, audio
+and gamepad libraries loaded at run time), Dear ImGui, the overlay and the window code (picture, keyboard and pads through the bindings of `settings.toml`, fullscreen, scale, filter, volume,
+sound output). The players **load it at run time** (`dlopen` / `LoadLibrary`, the `libloading` crate): nothing links against it, so the Rust build on the player's machine needs no C++ compiler,
+no CMake, no SDL3 and no download, and the prebuilt players and the ones `top prepare` lifts use the same file. The library is found at `$TOREC_PLAYER_LIB`, else `playerlib/` next to
+`$TOREC_MANIFEST` (the archive root, exported by `top run`); a player that finds none (a development tree) opens the plain winit window and has no overlay, and a library that cannot
+open a window (no OpenGL 3.3) is reported on stderr before the same fallback. Headless runs never touch it. `scripts/build-overlay-player.sh <out>` builds it (the overlay checkout next to this repository, SDL3 from `--sdl3 PREFIX` or
+downloaded) and `package.sh --player-lib <out>` packs it as `playerlib/` with the licences (`LICENSES/`: SDL3 zlib, Dear ImGui MIT, nlohmann/json MIT, the overlay's font OFL and icons ISC).
+On Linux it needs the C library only (libstdc++ and libgcc are inside, `ldd` shows no other library); the `player-window` CI job builds it on both systems and loads it. A test window can be
+driven without a person with `TOREC_PLAYER_DRIVE="FRAME:key:NAME,FRAME:pad:BUTTON,FRAME:shot:FILE.ppm"` (frames are pictures shown; keys are SDL names, pad buttons a virtual gamepad's SDL names, `shot` writes the window).
 
 ## Launcher
 
@@ -109,7 +121,8 @@ image is read again at every start (a disc is hundreds of megabytes, so it is no
   `engine/REVISIONS`), with the players' path dependencies rewritten to point there;
 - Windows: `runtime/python`, the python.org embeddable Python (the release workflow checks its SHA-256);
 - Linux: `runtime/python`, python-build-standalone's CPython 3.12 (`install_only_stripped`, SHA-256 checked, glibc 2.17 and later) and `sdl2/`, the static SDL2 above
-  (`package.sh --python-standalone`, `--sdl2`).
+  (`package.sh --python-standalone`, `--sdl2`);
+- `playerlib/`: the window library of the SFC and GBA players above (`package.sh --player-lib`), a copy, never a link.
 
 `package.sh` stops when any file name in the result looks game-derived (images, ROM extensions, `generated/`, saves). The
 `Release` workflow (`.github/workflows/release.yml`) runs it for both OSes on a `v*` tag or by hand, smoke-tests the unpacked archive on

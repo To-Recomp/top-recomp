@@ -65,6 +65,27 @@ def test_linux_archive_carries_its_own_python_and_sdl2(tmp_path):
     assert bad.returncode != 0 and "build-sdl2.sh" in bad.stderr
 
 
+@pytest.mark.skipif(os.name == "nt" or not (ROOT / ".git").exists(), reason="needs bash and a git checkout")
+def test_linux_archive_carries_the_player_window_library_as_copies(tmp_path):
+    lib = tmp_path / "lib"
+    (lib / "LICENSES").mkdir(parents=True)
+    (lib / "libtorec_player.so.real").write_bytes(b"\x7fELF")
+    (lib / "libtorec_player.so").symlink_to("libtorec_player.so.real")  # the archive must hold copies, never links
+    (lib / "LICENSES" / "SDL3-LICENSE.txt").write_text("zlib")
+    out = tmp_path / "out"
+    cmd = [str(ROOT / "scripts" / "package.sh"), "linux", "0.0.0-test", "--out", str(out), "--player-lib", str(lib)]
+    subprocess.run(cmd, check=True, capture_output=True)
+    with tarfile.open(out / "top-recomp-0.0.0-test-linux-x86_64.tar.gz") as t:
+        names = [n.split("/", 1)[1] for n in t.getnames() if "/" in n]
+        links = [m.name for m in t.getmembers() if m.issym() or m.islnk()]
+    assert not links, links
+    assert "playerlib/libtorec_player.so" in names and "playerlib/LICENSES/SDL3-LICENSE.txt" in names
+    # a folder without the library is refused
+    (tmp_path / "junk").mkdir()
+    bad = subprocess.run(cmd[:-1] + [str(tmp_path / "junk")], capture_output=True, text=True)
+    assert bad.returncode != 0 and "build-overlay-player.sh" in bad.stderr
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
 def test_the_entry_point_uses_the_bundled_python_and_drops_leaked_variables(tmp_path):
     """The To-Recomp launcher, started from an AppImage, leaks PYTHONHOME and LD_LIBRARY_PATH: the bundled Python must not see them."""

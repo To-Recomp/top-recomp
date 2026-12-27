@@ -26,12 +26,16 @@ top-sfc "<rom>.sfc" --scale 2 --fullscreen --no-audio --stats
 
 | | |
 | --- | --- |
-| Keyboard | arrows = D-pad, Z = B, X = A, A = Y, S = X, Q = L, W = R, Enter = Start, Right Shift = Select |
+| Keyboard (the plain window; the overlay window's bindings are in the settings) | arrows = D-pad, Z = B, X = A, A = Y, S = X, Q = L, W = R, Enter = Start, Right Shift = Select |
 | Gamepad (any pad the OS reports: Xbox, PlayStation, Switch, generic evdev/XInput) | D-pad or left stick = D-pad; bottom button = B, right = A, left = Y, top = X; shoulders = L/R; Start/Select |
 | Window | F11 or Alt+Enter: fullscreen on/off; resizing scales the picture by the largest whole factor that fits, centred (square pixels, no smoothing); closing the window quits; Tab held = 4x speed (silent) |
 | Options | `--scale N` (initial size), `--fullscreen`, `--no-audio`, `--speed X` (1 = real time, 0 = as fast as possible, no sound), `--stats` (every 2 s: fps, longest frame interval, audio queue, underruns), `--save FILE` |
 | Save | battery RAM goes to `<rom>.srm` next to the ROM (`Tales of Phantasia (Japan).srm`), written as soon as the game writes it, read at start; `--save FILE` chooses another file |
-| Config file | none at run time: everything is a command-line option. `config/local.toml` (`sfc_rom = ...`) only tells the *build* which ROM to lift |
+| Config file | `settings.toml` of the data folder, edited by the settings overlay (F1 or the pad's Guide button; see "Settings overlay" below); a command-line option beats the file. `config/local.toml` (`sfc_rom = ...`) tells the *build* which ROM to lift |
+
+### Settings overlay
+
+Started by `top run` (or any run with `TOREC_MANIFEST`, the archive's `recomplauncher.json`, and `RECOMPLAUNCHER_DATA`, the data folder, in the environment), the player opens its window through `playerlib/` (`libtorec_player.so`, `torec_player.dll`: SDL3 and the shared [settings overlay](https://github.com/To-Recomp/overlay), see `docs/product.md`) instead of the plain winit window. F1 or the pad's Guide button opens the overlay over the picture; the game keeps running with a controller at rest. It edits `<data>/settings.toml`, applied at once: `[video]` `fullscreen`, `scale` (1 to 6), `filter` (`nearest`: whole factors only, `linear`: the largest smooth size), `stats` (`off`, `fps`, `detailed`); `[audio]` `volume` (0 to 1, the perceived loudness) and `device`; `[overlay]` `language` (`en`, `fr`); `[keys]` and `[pad]`: one binding per console button by position (`up down left right south east west north l1 r1 l2 r2 start select`, SDL key names or the launcher's pad names, joined by `|`). Here south = B, east = A, west = Y, north = X, l1/r1 = L/R; `l2` and `r2` do nothing. A command-line option (`--scale`, `--fullscreen`, `--no-audio`) beats the file for the run. Without `playerlib/` (a development tree) the plain window opens, with the keys above and no overlay. F11 / Alt+Enter and Tab (4x) work in both.
 
 Windows (`top-sfc.exe`) takes the same options; the gamepad goes through XInput/Windows.Gaming.Input (gilrs), sound through WASAPI (cpal).
 
