@@ -241,15 +241,19 @@ def cache_dir() -> Path:
 
 
 def engine_dir(name: str) -> Path | None:
-    """Sources of an engine: $TOP_ENGINE_DIR/<name>, engine/<name> of a release archive, or the sibling checkout of a development tree."""
+    """Sources of an engine: $TOP_ENGINE_DIR/<name>, engine/<name> of a release archive, or the sibling checkout of a development tree.
+    Besides the engines, the archive carries what the PlayStation and PSP players build with: the settings overlay (engine/overlay) and the
+    sources of its Dear ImGui (engine/imgui) and nlohmann/json (engine/nlohmann_json), so that no download happens on the player's machine."""
     cands = []
     if name == "ps2recomp" and os.environ.get("PS2RECOMP_DIR"):
         cands.append(Path(os.environ["PS2RECOMP_DIR"]))
     if os.environ.get("TOP_ENGINE_DIR"):
         cands.append(Path(os.environ["TOP_ENGINE_DIR"]) / name)
     cands.append(ROOT / "engine" / name)
-    cands.append((ROOT.parent if name == "ps2recomp" else ROOT.parent.parent) / name)
-    probe = {"snes-core": "crates/snes-lift", "nds-core": "crates/nds-lift", "ps2recomp": "CMakeLists.txt"}[name]
+    if name not in ("imgui", "nlohmann_json"):  # these two are carried by a release archive only: a development tree downloads them
+        cands.append((ROOT.parent if name in ("ps2recomp", "overlay") else ROOT.parent.parent) / name)
+    probe = {"snes-core": "crates/snes-lift", "nds-core": "crates/nds-lift", "ps2recomp": "CMakeLists.txt", "overlay": "src/ui/CMakeLists.txt",
+             "imgui": "imgui.cpp", "nlohmann_json": "CMakeLists.txt"}[name]
     return next((c for c in cands if (c / probe).exists()), None)
 
 
@@ -296,9 +300,9 @@ def memory_gib() -> float | None:
         return None
 
 
-def sdl2_installed() -> bool:
+def sdl3_installed() -> bool:
     pkg = which("pkg-config")
-    return bool(pkg) and subprocess.run([pkg, "--exists", "sdl2"], capture_output=True).returncode == 0
+    return bool(pkg) and subprocess.run([pkg, "--exists", "sdl3"], capture_output=True).returncode == 0
 
 
 def tool_version(cmd: list[str]) -> str:
@@ -574,28 +578,47 @@ def select_toolchain() -> Toolchain:
     return portable_toolchain()
 
 
-# ---------------------------------------------------------------- SDL2 on Linux
+# ---------------------------------------------------------------- SDL3 and the overlay
 
-# Linux: the window and the sound must work on the player's desktop without a -devel package, and an SDL2 that was built
+# Linux: the window and the sound must work on the player's desktop without a -devel package, and an SDL3 that was built
 # without the video and audio libraries opens a player with neither (a dummy video, silent). The release archive carries a
-# static SDL2 (sdl2/, built by scripts/build-sdl2.sh with every backend loaded at run time with dlopen); `prepare` refuses any
-# SDL2 that lacks a real driver. Elsewhere SDL2 is downloaded and built by the PlayStation and PSP build (Windows and macOS
-# have their window and sound system in the OS).
+# static SDL3 (sdl3/, built by scripts/build-sdl3.sh with every backend loaded at run time with dlopen); `prepare` refuses any
+# SDL3 that lacks a real driver. Windows (and macOS) have their window and sound system in the OS: the archive carries the SDL3
+# sources (sdl3-src/), which the player's build compiles static, so nothing is downloaded there either.
 SDL_VIDEO_DRIVERS = ("x11", "wayland")
 SDL_AUDIO_DRIVERS = ("pulseaudio", "pipewire", "alsa")
 
 
-def sdl2_prefix() -> Path | None:
-    """The SDL2 of a release archive ($TOP_SDL2_DIR, else sdl2/ next to scripts/); None in a development tree."""
-    cands = ([Path(os.environ["TOP_SDL2_DIR"])] if os.environ.get("TOP_SDL2_DIR") else []) + [ROOT / "sdl2"]
-    return next((c for c in cands if (c / "lib" / "cmake" / "SDL2").is_dir()), None)
+def sdl3_prefix() -> Path | None:
+    """The SDL3 of a release archive ($TOP_SDL3_DIR, else sdl3/ next to scripts/); None in a development tree."""
+    cands = ([Path(os.environ["TOP_SDL3_DIR"])] if os.environ.get("TOP_SDL3_DIR") else []) + [ROOT / "sdl3"]
+    return next((c for c in cands if (c / "lib" / "cmake" / "SDL3").is_dir()), None)
+
+
+def sdl3_source() -> Path | None:
+    """The SDL3 sources of a Windows release archive ($TOP_SDL3_SRC, else sdl3-src/)."""
+    cands = ([Path(os.environ["TOP_SDL3_SRC"])] if os.environ.get("TOP_SDL3_SRC") else []) + [ROOT / "sdl3-src"]
+    return next((c for c in cands if (c / "CMakeLists.txt").is_file()), None)
 
 
 def sdl_cmake_args() -> list[str]:
-    if not LINUX:
-        return ["-DPS2RT_FETCH_SDL=ON"]
-    prefix = sdl2_prefix()
-    return ([f"-DCMAKE_PREFIX_PATH={prefix}"] if prefix else []) + ["-DPS2RT_FETCH_SDL=OFF"]
+    """How the PlayStation and PSP build finds SDL3: the archive's static build (Linux), the archive's sources (elsewhere), else what the machine has
+    (Linux: an installed SDL3; elsewhere a development tree downloads it)."""
+    if LINUX:
+        prefix = sdl3_prefix()
+        return ([f"-DCMAKE_PREFIX_PATH={prefix}"] if prefix else []) + ["-DPS2RT_FETCH_SDL3=OFF"]
+    src = sdl3_source()
+    return [f"-DPS2RT_SDL3_SOURCE_DIR={src}"] if src else ["-DPS2RT_FETCH_SDL3=ON"]
+
+
+def overlay_cmake_args() -> list[str]:
+    """The settings overlay and what it builds with. From a release archive nothing is downloaded: FETCHCONTENT_FULLY_DISCONNECTED makes
+    CMake refuse any fetch, and the sources of Dear ImGui and nlohmann/json are the archive's. A development tree without them downloads."""
+    overlay, imgui, nlohmann = engine_dir("overlay"), engine_dir("imgui"), engine_dir("nlohmann_json")
+    args = [f"-DPS2RT_OVERLAY_DIR={overlay}"] if overlay else ["-DPS2RT_WITH_OVERLAY=OFF"]
+    if overlay and imgui and nlohmann:
+        args += [f"-DFETCHCONTENT_SOURCE_DIR_IMGUI={imgui}", f"-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON={nlohmann}", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"]
+    return args
 
 
 def sdl_drivers(out: str) -> tuple[list[str], list[str]]:
@@ -609,7 +632,7 @@ def sdl_drivers(out: str) -> tuple[list[str], list[str]]:
 
 
 def sdl_driver_problems(video: list[str], audio: list[str]) -> list[str]:
-    """What an SDL2 with these drivers cannot do: a player linked to one with only dummy, offscreen or disk drivers runs with no window or no sound."""
+    """What an SDL3 with these drivers cannot do: a player linked to one with only dummy, offscreen or disk drivers runs with no window or no sound."""
     problems = []
     if not set(video) & set(SDL_VIDEO_DRIVERS):
         problems.append(f"no real video driver ({', '.join(SDL_VIDEO_DRIVERS)}; it has {' '.join(video) or 'none'}): the player would have no window")
@@ -618,11 +641,11 @@ def sdl_driver_problems(video: list[str], audio: list[str]) -> list[str]:
     return problems
 
 
-def check_sdl2(tc: Toolchain, work: Path) -> None:
-    """Linux: build tools/sdl_probe against the SDL2 the player will link and refuse one that has no real video or audio driver."""
+def check_sdl3(tc: Toolchain, work: Path) -> None:
+    """Linux: build tools/sdl_probe against the SDL3 the player will link and refuse one that has no real video or audio driver."""
     if not LINUX:
         return
-    prefix = sdl2_prefix()
+    prefix = sdl3_prefix()
     build = work / "sdl-probe"
     args = [[tc.cmake, "-S", HERE / "sdl_probe", "-B", build, *tc.configure, "-DCMAKE_BUILD_TYPE=Release", *sdl_cmake_args()],
             [tc.cmake, "--build", build, *tc.build]]
@@ -630,15 +653,15 @@ def check_sdl2(tc: Toolchain, work: Path) -> None:
         r = subprocess.run([str(c) for c in cmd], env=child_env(tc.env), capture_output=True, text=True)
         if r.returncode != 0:
             tail = " / ".join([l.strip() for l in (r.stderr or r.stdout).splitlines() if l.strip()][:3])
-            raise TopError("SDL2 is needed for the window and the sound and was not found or does not link"
-                           + (f" in {prefix}" if prefix else " (this tree has no sdl2/ folder, which a release archive carries, and no SDL2 development files are installed)")
+            raise TopError("SDL3 is needed for the window and the sound and was not found or does not link"
+                           + (f" in {prefix}" if prefix else " (this tree has no sdl3/ folder, which a release archive carries, and no SDL3 development files are installed)")
                            + f": {tail}")
     r = subprocess.run([str(find_built(build, "sdl_probe"))], capture_output=True, text=True)
     video, audio = sdl_drivers(r.stdout)
-    say(f"SDL2: video drivers {' '.join(video) or 'none'}; audio drivers {' '.join(audio) or 'none'}")
+    say(f"SDL3: video drivers {' '.join(video) or 'none'}; audio drivers {' '.join(audio) or 'none'}")
     problems = sdl_driver_problems(video, audio)
     if problems:
-        raise TopError("the SDL2 that would be linked has " + " and ".join(problems) + ". Use the release archive's sdl2/ folder (TOP_SDL2_DIR) or an SDL2 built with X11/Wayland and PulseAudio/PipeWire/ALSA")
+        raise TopError("the SDL3 that would be linked has " + " and ".join(problems) + ". Use the release archive's sdl3/ folder (TOP_SDL3_DIR) or an SDL3 built with X11/Wayland and PulseAudio/PipeWire/ALSA")
 
 
 # ---------------------------------------------------------------- doctor
@@ -690,13 +713,15 @@ def platform_readiness(plat: str, data: Path) -> tuple[str, list[str]]:
     else:
         notes.append("toolchain: the cmake and C++ compiler of this computer build a test program; prepare uses them")
     if LINUX:
-        prefix = sdl2_prefix()
+        prefix = sdl3_prefix()
         if prefix:
-            notes.append(f"SDL2: {prefix} (static, X11 and Wayland, PulseAudio, PipeWire and ALSA loaded at run time)")
-        elif sdl2_installed():
-            notes.append("SDL2: the system's (prepare checks that it has a real video and audio driver)")
+            notes.append(f"SDL3: {prefix} (static, X11 and Wayland, PulseAudio, PipeWire and ALSA loaded at run time)")
+        elif sdl3_installed():
+            notes.append("SDL3: the system's (prepare checks that it has a real video and audio driver)")
         else:
-            problems.append("SDL2 (a release archive carries it in sdl2/; else install the SDL2 development files)")
+            problems.append("SDL3 (a release archive carries it in sdl3/; else install the SDL3 development files)")
+    overlay = engine_dir("overlay")
+    notes.append(f"settings overlay sources: {overlay}" if overlay else "settings overlay sources: not found (a release archive carries them in engine/overlay; the player is built without its menu)")
     if problems:
         return "missing", notes + ["missing: " + ", ".join(problems)]
     return "ready", notes + [f"prepare generates C++ from the image and compiles it (about {disk_need} GiB scratch, {mem_need} GiB memory)"]
@@ -843,12 +868,13 @@ def prepare_ps(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
     shutil.rmtree(build, ignore_errors=True)
     launcher_line("progress 0.01 Looking for a C++ toolchain")
     tc = select_toolchain()
-    check_sdl2(tc, build)
+    check_sdl3(tc, build)
 
     def cmake(*args):
         run_cmd([tc.cmake, *args], env=tc.env)
 
-    gen_flags = ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"] + ([] if plat == "ps1" else ["-DPS2RT_WITH_SDL=OFF"])
+    # The code generator needs no window: no SDL3 (so no overlay either), nothing to find or download for it.
+    gen_flags = ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF", "-DPS2RT_WITH_SDL=OFF", "-DPS2RT_WITH_SDL3=OFF"]
     launcher_line("progress 0.05 Building the code generator")
     cmake("-S", ps2, "-B", build / "tools", *tc.configure, *gen_flags)
     cmake("--build", build / "tools", f"-j{a.jobs}", "--target", gen_name, *tc.build)
@@ -864,7 +890,7 @@ def prepare_ps(c: dict, data: Path, a, plat: str) -> tuple[Path, str]:
         run_cmd([gen, "-", out, "--iso", disc, "--config", cfg, "--namespace", "game", "--stats"], env=tc.env)
     launcher_line("progress 0.45 Compiling the game (the longest step)")
     cmake("-S", ROOT / plat, "-B", build / "game", *tc.configure, f"-DGENERATED_DIR={out}", f"-DPS2RECOMP_DIR={ps2}",
-          "-DCMAKE_BUILD_TYPE=Release", *sdl_cmake_args())
+          "-DCMAKE_BUILD_TYPE=Release", *sdl_cmake_args(), *overlay_cmake_args())
     cmake("--build", build / "game", f"-j{a.jobs}", "--target", game_target, *tc.build)
     installed = install_player(find_built(build / "game", game_target), data)
     if not a.keep_build:
@@ -908,9 +934,15 @@ def cmd_prepare(a) -> int:
 
 # ---------------------------------------------------------------- run
 
-RUNNER_SCALE = {"sfc": "--scale", "gba": "--scale"}
+# The command line wins over settings.toml (the in-game menu and the launcher edit that file): --scale and --fullscreen are for one run.
+RUNNER_SCALE = {"sfc": "--scale", "gba": "--scale", "ps1": "--scale", "psp": "--scale"}
 RUNNER_NO_AUDIO = {"sfc": "--no-audio", "gba": "--no-audio"}
-RUNNER_FULLSCREEN = {"sfc": "--fullscreen"}
+RUNNER_FULLSCREEN = {"sfc": "--fullscreen", "ps1": "--fullscreen", "psp": "--fullscreen"}
+
+
+def manifest_path() -> Path | None:
+    """The game's recomplauncher.json: the archive's, else the development tree's. The players read it for the in-game settings menu."""
+    return next((p for p in (ROOT / "recomplauncher.json", ROOT / "packaging" / "recomplauncher.json") if p.is_file()), None)
 
 
 def runner_command(rec: dict, c: dict, data: Path, a, extra: list[str]) -> list[str]:
@@ -965,9 +997,15 @@ def cmd_run(a, extra: list[str]) -> int:
         raise TopError(f"{exe} is missing: run `top prepare` again")
     cmd = runner_command(rec, c, data, a, extra)
     say("$ " + " ".join(cmd))
+    # What the players read besides their command line: the data folder (settings.toml, which the launcher and the in-game menu edit) and the manifest
+    # that describes the settings. The environment is the contract, so a player started by hand finds them the same way.
+    os.environ["RECOMPLAUNCHER_DATA"] = str(data)
+    manifest = manifest_path()
+    if manifest:
+        os.environ["TOREC_MANIFEST"] = str(manifest)
     if WINDOWS:
         return subprocess.run(cmd).returncode
-    # SDL2 picks X11 first even in a Wayland session, and through XWayland the PlayStation/PSP window can hang while it is
+    # SDL picks X11 first even in a Wayland session, and through XWayland the PlayStation/PSP window can hang while it is
     # created. Ask for native Wayland, X11 as the fallback; a driver the player set stays.
     if os.environ.get("WAYLAND_DISPLAY"):
         os.environ.setdefault("SDL_VIDEODRIVER", "wayland,x11")

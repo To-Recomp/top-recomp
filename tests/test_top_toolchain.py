@@ -1,5 +1,5 @@
 """The toolchain `top prepare` finds or downloads by itself (Windows: llvm-mingw, Linux: Zig; both with CMake and Ninja): pins, download,
-unpacking, selection, doctor, the SDL2 check of Linux, and tools/toolchain_check.py."""
+unpacking, selection, doctor, the SDL3 check of Linux, and tools/toolchain_check.py."""
 import hashlib
 import io
 import os
@@ -249,7 +249,7 @@ def test_a_compiler_that_does_not_exist_is_found_by_the_probe_not_half_way_throu
 def test_doctor_says_ready_and_names_the_download_when_there_is_no_cmake(monkeypatch, linux_pins, tmp_path):
     no_system_tools(monkeypatch)
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
-    monkeypatch.setattr(top, "sdl2_prefix", lambda: tmp_path)
+    monkeypatch.setattr(top, "sdl3_prefix", lambda: tmp_path)
     state, notes = top.platform_readiness("ps1", tmp_path)
     assert state == "ready" and any("downloads a portable build toolchain by itself (3 MiB" in n for n in notes)
     assert not any("bootstrap" in n for n in notes)
@@ -262,21 +262,21 @@ def test_doctor_without_a_portable_toolchain_for_this_machine_stays_missing(monk
     no_system_tools(monkeypatch)
     monkeypatch.setattr(top, "bootstrap_supported", lambda: False)
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
-    monkeypatch.setattr(top, "sdl2_prefix", lambda: tmp_path)
+    monkeypatch.setattr(top, "sdl3_prefix", lambda: tmp_path)
     state, notes = top.platform_readiness("psp", tmp_path)
     assert state == "missing" and "cmake 3.20" in notes[-1]
 
 
-def test_doctor_on_linux_is_missing_without_any_sdl2(monkeypatch, linux_pins, tmp_path):
+def test_doctor_on_linux_is_missing_without_any_sdl3(monkeypatch, linux_pins, tmp_path):
     no_system_tools(monkeypatch)
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path)
-    monkeypatch.setattr(top, "sdl2_prefix", lambda: None)
-    monkeypatch.setattr(top, "sdl2_installed", lambda: False)
+    monkeypatch.setattr(top, "sdl3_prefix", lambda: None)
+    monkeypatch.setattr(top, "sdl3_installed", lambda: False)
     state, notes = top.platform_readiness("psp", tmp_path)
-    assert state == "missing" and "SDL2" in notes[-1]
+    assert state == "missing" and "SDL3" in notes[-1]
 
 
-def test_an_sdl2_with_only_dummy_drivers_is_refused_and_a_real_one_is_not():
+def test_an_sdl3_with_only_dummy_drivers_is_refused_and_a_real_one_is_not():
     video, audio = top.sdl_drivers("video: offscreen dummy evdev\naudio: disk dummy\n")
     assert (video, audio) == (["offscreen", "dummy", "evdev"], ["disk", "dummy"])
     problems = top.sdl_driver_problems(video, audio)
@@ -286,14 +286,34 @@ def test_an_sdl2_with_only_dummy_drivers_is_refused_and_a_real_one_is_not():
     assert top.sdl_driver_problems(["x11"], ["alsa"]) == []
 
 
-def test_sdl2_comes_from_the_archive_folder_on_linux_and_is_downloaded_elsewhere(monkeypatch, tmp_path):
-    sdl = tmp_path / "sdl2"
-    (sdl / "lib" / "cmake" / "SDL2").mkdir(parents=True)
-    monkeypatch.setenv("TOP_SDL2_DIR", str(sdl))
+def test_sdl3_comes_from_the_archive_on_every_system_and_is_downloaded_only_in_a_development_tree(monkeypatch, tmp_path):
+    sdl = tmp_path / "sdl3"
+    (sdl / "lib" / "cmake" / "SDL3").mkdir(parents=True)
+    src = tmp_path / "sdl3-src"
+    src.mkdir()
+    (src / "CMakeLists.txt").write_text("")
+    monkeypatch.setenv("TOP_SDL3_DIR", str(sdl))
+    monkeypatch.setenv("TOP_SDL3_SRC", str(src))
     monkeypatch.setattr(top, "LINUX", True)
-    assert top.sdl_cmake_args() == [f"-DCMAKE_PREFIX_PATH={sdl}", "-DPS2RT_FETCH_SDL=OFF"]   # a build that fetched SDL2 would have no window driver
+    assert top.sdl_cmake_args() == [f"-DCMAKE_PREFIX_PATH={sdl}", "-DPS2RT_FETCH_SDL3=OFF"]   # a build that fetched SDL3 would have no window driver
     monkeypatch.setattr(top, "LINUX", False)
-    assert top.sdl_cmake_args() == ["-DPS2RT_FETCH_SDL=ON"]
+    assert top.sdl_cmake_args() == [f"-DPS2RT_SDL3_SOURCE_DIR={src}"]                         # the archive's sources, built static: no download
+    monkeypatch.setenv("TOP_SDL3_SRC", str(tmp_path / "none"))
+    monkeypatch.setattr(top, "ROOT", tmp_path / "tree")
+    assert top.sdl_cmake_args() == ["-DPS2RT_FETCH_SDL3=ON"]
+
+
+def test_the_overlay_is_built_from_the_archives_sources_and_may_not_download(monkeypatch, tmp_path):
+    found = {"overlay": tmp_path / "o", "imgui": tmp_path / "i", "nlohmann_json": tmp_path / "j"}
+    monkeypatch.setattr(top, "engine_dir", lambda name: found.get(name))
+    args = top.overlay_cmake_args()
+    assert f"-DPS2RT_OVERLAY_DIR={found['overlay']}" in args
+    assert f"-DFETCHCONTENT_SOURCE_DIR_IMGUI={found['imgui']}" in args and f"-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON={found['nlohmann_json']}" in args
+    assert "-DFETCHCONTENT_FULLY_DISCONNECTED=ON" in args
+    found.pop("imgui")   # a development tree: the sources are downloaded
+    assert "-DFETCHCONTENT_FULLY_DISCONNECTED=ON" not in top.overlay_cmake_args()
+    found.pop("overlay")  # no overlay at all: the player has no menu but builds
+    assert top.overlay_cmake_args() == ["-DPS2RT_WITH_OVERLAY=OFF"]
 
 
 def test_prepare_ps_selects_the_toolchain_checks_sdl_first_and_runs_the_portable_cmake(monkeypatch, windows_pins, tmp_path):
@@ -305,7 +325,7 @@ def test_prepare_ps_selects_the_toolchain_checks_sdl_first_and_runs_the_portable
     monkeypatch.setattr(top, "engine_dir", lambda name: tmp_path / "ps2")
     monkeypatch.setattr(top, "run_cmd", lambda cmd, env=None, cwd=None, quiet_ok=False: calls.append((cmd, env)))
     checked = []
-    monkeypatch.setattr(top, "check_sdl2", lambda tc, work: checked.append((tc.kind, work)))
+    monkeypatch.setattr(top, "check_sdl3", lambda tc, work: checked.append((tc.kind, work)))
     exe = tmp_path / "built.exe"
     exe.write_bytes(b"exe")
     monkeypatch.setattr(top, "find_built", lambda build, name: exe)
@@ -320,7 +340,7 @@ def test_prepare_ps_selects_the_toolchain_checks_sdl_first_and_runs_the_portable
     assert len(cmakes) == 4 and all("--config" not in cmd for cmd in cmakes)
     assert all("-G" in cmd for cmd in cmakes if "--build" not in cmd)
     assert all(env["PATH"].startswith(str(top.portable_paths()["cc"].parent)) for cmd, env in calls if env)
-    assert "-DPS2RT_FETCH_SDL=ON" in cmakes[2]
+    assert "-DPS2RT_FETCH_SDL3=ON" in cmakes[2] and "-DPS2RT_WITH_SDL3=OFF" in cmakes[0]   # the generator needs no window; the player does
 
 
 def test_the_launcher_manifest_announces_the_download_and_there_is_no_consent_flag():

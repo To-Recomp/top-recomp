@@ -1,6 +1,5 @@
-/* Prints the drivers compiled into SDL2: "video: x11 wayland ..." and "audio: pulseaudio ...". tools/top.py reads it. */
-#define SDL_MAIN_HANDLED
-#include <SDL.h>
+/* Prints the drivers compiled into SDL3: "video: x11 wayland ..." and "audio: pulseaudio ...". tools/top.py reads it. */
+#include <SDL3/SDL.h>
 #include <stdio.h>
 
 int main(void) {

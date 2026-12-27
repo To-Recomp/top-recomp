@@ -6,7 +6,8 @@ name: Release
 #
 # What an archive holds (scripts/package.sh): the code to prepare the game on the player's machine, the prebuilt
 # interpreter-only players (generic: no ROM was configured, so no game byte is inside), the engine sources the build needs,
-# the Python to run `top` (Windows and Linux) and, on Linux, a static SDL2 for the PlayStation and PSP players, and the docs. Never a ROM, a disc, generated code or a save.
+# the Python to run `top` (Windows and Linux), what the PlayStation and PSP players are built with on the player's machine without any download (the settings
+# overlay and the sources of Dear ImGui and nlohmann/json, a static SDL3 on Linux, the SDL3 sources on Windows), and the docs. Never a ROM, a disc, generated code or a save.
 #
 # Release notes are generated from the Conventional Commits since the previous tag (convco changelog); the version is never
 # computed here: it is the tag (created from `convco version --bump`). workflow_dispatch is a dry run: it builds and uploads
@@ -53,7 +54,7 @@ jobs:
       run:
         shell: bash
     steps:
-      # The headers SDL2 and SDL3 are built against (scripts/build-sdl2.sh, scripts/build-overlay-player.sh); they load those libraries at run time,
+      # The headers SDL3 is built against (scripts/build-sdl3.sh, scripts/build-overlay-player.sh); they load those libraries at run time,
       # so no player needs any of them on the player's machine.
       - name: Linux build dependencies
         if: runner.os == 'Linux'
@@ -108,11 +109,16 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/python-embed.zip" "https://www.python.org/ftp/python/$PYTHON_EMBED_VERSION/python-$PYTHON_EMBED_VERSION-embed-amd64.zip"
           echo "$PYTHON_EMBED_SHA256  $RUNNER_TEMP/python-embed.zip" | sha256sum -c -
 
-      - name: SDL2 and Python for Linux players who have none
+      # Pinned and SHA-256 checked (scripts/fetch-deps.sh): SDL3, Dear ImGui and nlohmann/json, carried in the archive so that `top prepare` downloads none of them.
+      - name: Sources the PlayStation and PSP players are built with
+        working-directory: top/top-recomp
+        run: scripts/fetch-deps.sh "$RUNNER_TEMP/deps"
+
+      - name: SDL3 and Python for Linux players who have none
         if: matrix.os == 'linux'
         working-directory: top/top-recomp
         run: |
-          scripts/build-sdl2.sh "$RUNNER_TEMP/sdl2"
+          scripts/build-sdl3.sh "$RUNNER_TEMP/sdl3"
           curl -sSfL -o "$RUNNER_TEMP/python-standalone.tar.gz" "$PYTHON_STANDALONE_URL"
           echo "$PYTHON_STANDALONE_SHA256  $RUNNER_TEMP/python-standalone.tar.gz" | sha256sum -c -
 
@@ -126,10 +132,11 @@ jobs:
         working-directory: top/top-recomp
         run: |
           embed=()
-          [ "${{ matrix.os }}" = windows ] && embed=(--python-embed "$RUNNER_TEMP/python-embed.zip")
-          [ "${{ matrix.os }}" = linux ] && embed=(--python-standalone "$RUNNER_TEMP/python-standalone.tar.gz" --sdl2 "$RUNNER_TEMP/sdl2")
+          [ "${{ matrix.os }}" = windows ] && embed=(--python-embed "$RUNNER_TEMP/python-embed.zip" --sdl3-src "$RUNNER_TEMP/deps/sdl3.tar.gz")
+          [ "${{ matrix.os }}" = linux ] && embed=(--python-standalone "$RUNNER_TEMP/python-standalone.tar.gz" --sdl3 "$RUNNER_TEMP/sdl3")
           scripts/package.sh "${{ matrix.os }}" "${{ steps.version.outputs.version }}" --out "$GITHUB_WORKSPACE/dist" \
-            --players target/release --player-lib "$RUNNER_TEMP/playerlib" --snes-core ../../snes-core --nds-core ../../nds-core --ps2recomp ../ps2recomp "${embed[@]}"
+            --players target/release --player-lib "$RUNNER_TEMP/playerlib" --snes-core ../../snes-core --nds-core ../../nds-core --ps2recomp ../ps2recomp \
+            --overlay ../overlay --imgui "$RUNNER_TEMP/deps/imgui.tar.gz" --nlohmann-json "$RUNNER_TEMP/deps/json.tar.xz" "${embed[@]}"
 
       - name: Check the archive
         run: |
@@ -143,6 +150,9 @@ jobs:
           # The window library of the archive loads and speaks the version of the interface the players want.
           python -c "import ctypes,sys,glob; l=ctypes.CDLL(glob.glob(sys.argv[1]+'/playerlib/*torec_player.*')[0]); l.torec_player_abi.restype=ctypes.c_uint32; assert l.torec_player_abi()==2" "$p"
           cat "$p/engine/REVISIONS"
+          # What the PlayStation and PSP build needs besides ps2recomp: the overlay and the libraries it builds with, the SDL3 (static build, or sources).
+          test -f "$p/engine/overlay/src/ui/CMakeLists.txt" -a -f "$p/engine/imgui/imgui.cpp" -a -f "$p/engine/nlohmann_json/CMakeLists.txt"
+          if [ "${{ matrix.os }}" = windows ]; then test -f "$p/sdl3-src/CMakeLists.txt"; else test -f "$p/sdl3/lib/libSDL3.a"; fi
           python -c "import json,sys; m=json.load(open(sys.argv[1])); assert m['start']['program'] and m['prepare']['done']" "$p/recomplauncher.json"
           # The unpacked archive on a synthetic ROM: the entry point, the identification and the bundled players, with PATH
           # reduced so that no toolchain of the runner can be used.
@@ -153,7 +163,7 @@ jobs:
           "$p/bin/top-gba$exe" "$RUNNER_TEMP/s.gba" --headless --frames 120 --stats
           if [ "${{ matrix.os }}" = linux ]; then
             # The archive brings its own Python (a leaked PYTHONHOME or LD_LIBRARY_PATH, as an AppImage launcher has, changes nothing)
-            # and its own SDL2 (the runner's /usr/bin/python3 is 3.10: scripts/top would refuse it, so the bundled one is what runs).
+            # and its own SDL3 (the runner's /usr/bin/python3 is 3.10: scripts/top would refuse it, so the bundled one is what runs).
             test -x "$p/runtime/python/bin/python3"
             "$p/runtime/python/bin/python3" -c "import ssl, lzma, tarfile, urllib.request, sys; assert sys.version_info >= (3, 11)"
             mkdir -p "$RUNNER_TEMP/leak"
@@ -163,8 +173,8 @@ jobs:
             run doctor --platform gba
             run doctor --platform ps1
             run doctor --platform psp
-            # The SDL2 of the archive links with the toolchain `top prepare` downloads and has every real driver.
-            TOP_CACHE="$RUNNER_TEMP/top-cache" "$p/runtime/python/bin/python3" "$p/tools/toolchain_check.py" probe --sdl2 "$p/sdl2"
+            # The SDL3 of the archive links with the toolchain `top prepare` downloads and has every real driver.
+            TOP_CACHE="$RUNNER_TEMP/top-cache" "$p/runtime/python/bin/python3" "$p/tools/toolchain_check.py" probe --sdl3 "$p/sdl3"
           else
             test -x "$p/runtime/python/python.exe"
             "$p/runtime/python/python.exe" "$p/tools/top.py" --version

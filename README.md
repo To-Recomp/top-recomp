@@ -56,8 +56,10 @@ Saves live inside the data folder, so each release keeps its own.
 | --- | --- | --- |
 | Super Famicom | arrows, Z = B, X = A, A = Y, S = X, Q = L, W = R, Enter = Start, Right Shift = Select | any pad the OS reports: bottom button = B, right = A, left = Y, top = X, shoulders = L/R, Start, Select, d-pad |
 | Game Boy Advance | arrows, Z = A, X = B, A = L, S = R, Enter = Start, Backspace = Select | any pad the OS reports |
-| PlayStation | arrows, X = cross, C = circle, Z = square, S = triangle, Q/W = L1/R1, E/R = L2/R2, Enter = Start, Right Shift or Backspace = Select, F11 = full screen | SDL game controller layout (A = cross, B = circle, X = square, Y = triangle, shoulders L1/R1, sticks L3/R3) |
-| PSP | the same keys: X cross, C circle, Z square, S triangle, Q/W triggers, Enter Start, Right Shift or Backspace Select | SDL game controller layout |
+| PlayStation | arrows, X = cross, C = circle, Z = square, S = triangle, Q/W = L1/R1, E/R = L2/R2, Enter = Start, Right Shift or Backspace = Select, F11 = full screen, F9 = change disc, F1 = settings menu | SDL game controller layout (A = cross, B = circle, X = square, Y = triangle, shoulders L1/R1, triggers L2/R2, sticks and their clicks L3/R3), Guide = settings menu |
+| PSP | the same keys: X cross, C circle, Z square, S triangle, Q/W triggers, Enter Start, Right Shift or Backspace Select, F1 = settings menu | SDL game controller layout, Guide = settings menu |
+
+The PlayStation and PSP players have a settings menu in the game (F1 or the pad's Guide button): window size, full screen, picture filter, volume and sound device, language, and every key and pad button above can be changed there. The choices are kept in `settings.toml` in the data folder (`docs/settings.md`).
 
 ### Saves
 
@@ -67,13 +69,13 @@ Under the data folder, in `saves/`: `<profile>.srm` (SFC), `<profile>.sav` (GBA)
 
 - `top: Python 3.11 or newer is needed`: you run a checkout, not a release archive; install Python from python.org or your package manager.
 - `top doctor` says `missing: ...`: install what it names and run it again. A Rust toolchain from rustup.rs is optional (SFC and GBA). PlayStation and PSP need nothing: without a working cmake and C++ compiler `top prepare` downloads its own toolchain; only a machine other than x86-64 Windows or Linux has to install cmake and g++ or clang++ itself.
-- `top prepare` stops with `SDL2 ... no real video driver` or `no real audio driver`: the SDL2 it would link has no window or sound driver (a checkout without the archive's `sdl2/` folder, using a system SDL2 built for servers). Use the release archive.
+- `top prepare` stops with `SDL3 ... no real video driver` or `no real audio driver`: the SDL3 it would link has no window or sound driver (a checkout without the archive's `sdl3/` folder, using a system SDL3 built for servers). Use the release archive.
 - `cargo: ... does not run` in `top doctor`: rustup is installed without a toolchain (`rustup default stable`). `top prepare` then installs the prebuilt player, as it does when the lifted build fails.
 - `not a Tales of Phantasia release` or `not in dumps.toml`: the file is another dump, a patched image, a `.bin` without its `.cue` or a different game. `top identify` shows what it found. Use the `.cue` of a PlayStation disc, not the `.bin`.
 - `the image's executable is encrypted`: Narikiri Dungeon X retail needs an executable decrypted by a third-party tool you run yourself (`--module-file`); the Full Voice Edition is handled without one.
 - No sound or no window on a machine without a device: `top run <file> --no-audio`; the PlayStation and PSP players take `-- --no-window` for a run without a window.
 - A build that stops with "less than 1 GiB free" or runs out of memory: free space in the data folder, or pass `--jobs 2`.
-- The first PlayStation or PSP `prepare` on a machine without a working cmake and C++ compiler needs the network for the toolchain download (117 MiB on Linux, 237 MiB on Windows, once); the Windows build also downloads SDL2.
+- The first PlayStation or PSP `prepare` on a machine without a working cmake and C++ compiler needs the network for the toolchain download (117 MiB on Linux, 237 MiB on Windows, once); the archive carries everything else the build needs (SDL3 for the window and the sound, the settings menu and its libraries), so nothing more is downloaded.
 
 ## Known limits
 
