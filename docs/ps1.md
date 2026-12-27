@@ -9,9 +9,9 @@ scripts/top prepare "<disc>.cue" [--data DIR]           # DIR defaults to the us
 scripts/top run "<disc>.cue" [--data DIR]
 ```
 
-`top prepare` builds `ps1-gen`, generates C++ from `SLPS_017.70` on the disc into the data folder's build tree, builds `top_ps1` and installs it as `<data>/bin/top-game`, then deletes the build tree. It needs cmake, a C++17 compiler and the `ps2recomp` sources (a checkout next to this repository, `PS2RECOMP_DIR`, or `engine/ps2recomp` of a release archive). Nothing is written next to the disc. The image decides the config: the retail disc gets `config/ps1-jp.cfg`, the Absolute Zero English patch `config/ps1-jp-en-az.cfg` (see below). The memory card is `<data>/saves/<profile>.mcd`; by hand: `top_ps1 --disc "<disc>.cue" --memcard-a <card.mcd>`.
+`top prepare` builds `ps1-gen`, generates C++ from `SLPS_017.70` on the disc into the data folder's build tree, builds `top_ps1` and installs it as `<data>/bin/top-game`, then deletes the build tree. It needs cmake, a C++17 compiler (`top prepare` downloads a portable one by itself when the machine has none that works) and the `ps2recomp` sources (a checkout next to this repository, `PS2RECOMP_DIR`, or `engine/ps2recomp` of a release archive). Nothing is written next to the disc. The image decides the config: the retail disc gets `config/ps1-jp.cfg`, the Absolute Zero English patch `config/ps1-jp-en-az.cfg` (see below). The memory card is `<data>/saves/<profile>.mcd`; by hand: `top_ps1 --disc "<disc>.cue" --memcard-a <card.mcd>`.
 
-The build (`top prepare`) links SDL2 (the system one, else downloaded and built static). `top_ps1` then opens a window of 960x720 (`--scale N`: N times 320x240, `--fullscreen` or F11), keeps the picture 4:3 whatever the window shape, and plays the sound through the default device.
+The build (`top prepare`) links SDL2 (Linux: the static one of the release archive, with X11, Wayland, PulseAudio, PipeWire and ALSA loaded at run time, and a build that would have no real driver is refused; Windows and macOS: downloaded and built static). `top_ps1` then opens a window of 960x720 (`--scale N`: N times 320x240, `--fullscreen` or F11), keeps the picture 4:3 whatever the window shape, and plays the sound through the default device.
 
 | Input | Keyboard | Controller (SDL game controller, hot plug works) |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ A file save state of generated code would have to hold the native call stack, wh
 
 ## Windows window mode, release archive v0.1.3 (`ssh win`, `tools/ps1_window.ps1`)
 
-Windows 11, i7-6700K, console desktop through `tools/win_console.ps1`; the archive's own `top prepare --bootstrap-toolchain` built both players (English patch 2 min 40 s, retail 2 min 32 s, toolchain download included in the first). Tools and sessions of this branch were copied on top of the archive's `tools/`.
+Windows 11, i7-6700K, console desktop through `tools/win_console.ps1`; the archive's own `top prepare` built both players (English patch 2 min 40 s, retail 2 min 32 s, toolchain download included in the first). Tools and sessions of this branch were copied on top of the archive's `tools/`.
 
 - **Headless against Linux** (`ps1_window.ps1 -Headless`, sessions `tools/ps1-window-*.session`, 22 000 to 26 000 frames): the picture hash log, the `.wav` and the memory card are byte identical to the Linux build in all four runs of the first version of the sessions, before the preference keys and the picture lines were added to them (English save run, English Continue run, retail save run with the Toltus cheat, retail Continue run). Speed headless 320 to 440 frames per second.
 - **Window, English patch, three runs of 22 000 frames** (save run: Continue from a world-map card, walk, menu, Save into slot 2; two Continue runs from that card): 59.96 to 59.98 frames per second over 366.8 s; CPU of the player 98 s, 129 s and 134 s (27 %, 35 %, 36 % of one core; a machine with a power plan of its own, the spread between identical runs was 26 to 56 % in other runs); a real save in the window ("Save data in this location?" Yes, slot 2 shown with 0:07 and both party members); the card changed; the Continue runs list slot 2 and restore the cave field at the same spot, "Continue" screenshot and field picture looked at. Sound recorded with `--wav` in the window: no clipping, left/right within 0.2 dB, 18 short dropouts in one second (72.0 to 73.0 s: the movie to title transition; the headless recording has one there), none elsewhere in 366 s.
@@ -115,7 +115,7 @@ Windows 11, i7-6700K, console desktop through `tools/win_console.ps1`; the archi
 
 ## Retail save and Continue in the Windows window (v0.1.4 archive, `ssh win`)
 
-Cheat: one poke, bit 1 of `0x80088727` (enables Save in Toltus). Player built by the archive's `top prepare --bootstrap-toolchain` (retail disc, about 3 minutes); the window runs through `tools/win_console.ps1` with `ps1_window.ps1 -Keyboard` (real key presses). The starting card was made by a headless Windows run of `tools/ps1-window-jp-save.session` (26 000 frames, 380 frames per second).
+Cheat: one poke, bit 1 of `0x80088727` (enables Save in Toltus). Player built by the archive's `top prepare` (retail disc, about 3 minutes); the window runs through `tools/win_console.ps1` with `ps1_window.ps1 -Keyboard` (real key presses). The starting card was made by a headless Windows run of `tools/ps1-window-jp-save.session` (26 000 frames, 380 frames per second).
 
 - Window run 1 (6 500 frames, 59.90 frames per second, 17 key presses, none while the window was not in front): the title menu, Continue, the slot list (slot 1, 0:06, Cress and Chester), "ロードしてよろしいですか", Toltus, the menu, "セーブしてよろしいですか?", "データをセーブしました", slot now 0:07; the card hash changed. All looked at.
 - Window run 2 (new process, 4 200 frames, 59.84 frames per second): Continue lists slot 1 with 0:07 and loads Toltus at the same spot. Looked at.

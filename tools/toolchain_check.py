@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Checks the portable Windows toolchain of `top prepare --bootstrap-toolchain` and the executables it builds.
+"""Checks the portable toolchain that `top prepare` downloads when it finds no working cmake and C++ compiler (llvm-mingw on Windows, Zig on
+Linux), and the executables it builds.
 
-    win_toolchain_check.py probe [--system]  download the pinned toolchain (unless it is in the cache), build a small C++17 program
-                                             with it the way `top prepare` builds a player, run it with a bare PATH, check its imports;
-                                             --system uses the cmake and compiler of this machine instead (Visual Studio: the /MT setting)
-    win_toolchain_check.py imports EXE...    list the DLLs EXE imports and fail when one is a C or C++ runtime that a player's machine
-                                             may not have (vcruntime140, msvcp140, libc++, libgcc, libstdc++, libwinpthread)
+    toolchain_check.py probe [--system] [--sdl2 DIR]
+                                    download the pinned toolchain (unless it is in the cache), build a small C++17 program with it the way
+                                    `top prepare` builds a player, run it with a bare PATH, check what it imports (Windows: DLLs; Linux:
+                                    shared libraries, only the C library is allowed); --system uses the cmake and compiler of this machine
+                                    instead (Visual Studio: the /MT setting); --sdl2 DIR (Linux) then links tools/sdl_probe against the
+                                    SDL2 in DIR (scripts/build-sdl2.sh) and requires X11, Wayland and PulseAudio/PipeWire/ALSA drivers
+    toolchain_check.py imports EXE...
+                                    Windows: list the DLLs EXE imports and fail when one is a C or C++ runtime that a player's machine
+                                            may not have (vcruntime140, msvcp140, libc++, libgcc, libstdc++, libwinpthread)
 
-Windows only (the toolchain is a Windows toolchain). Nothing of a game is involved; CI runs `probe` on a Windows runner.
+Nothing of a game is involved; CI runs `probe` on a Windows and a Linux runner.
 """
 from __future__ import annotations
 
@@ -26,6 +31,8 @@ import top  # noqa: E402
 # Runtimes that a clean Windows 10 or 11 does not necessarily have: a player must not import them. The universal C runtime
 # (api-ms-win-crt-*, ucrtbase) is part of Windows 10 and later and is allowed.
 RUNTIME_DLLS = re.compile(r"^(vcruntime|msvcp|vcomp|concrt|msvcr|libc\+\+|libunwind|libgcc|libstdc\+\+|libwinpthread)", re.I)
+# Linux: the C library (and its helpers) is what every distribution has; the C++ runtime and the compiler's support library must be inside the player.
+RUNTIME_SOS = re.compile(r"^(libstdc\+\+|libc\+\+|libgcc_s|libunwind|libatomic)\.so", re.I)
 
 PROBE_CMAKE = """cmake_minimum_required(VERSION 3.20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -67,12 +74,36 @@ def runtime_imports(dlls: list[str]) -> list[str]:
     return [d for d in dlls if RUNTIME_DLLS.match(d)]
 
 
+def needed_libraries(ldd_output: str) -> list[str]:
+    """The shared libraries `ldd` lists (by name, once each), whether found or not."""
+    seen: list[str] = []
+    for m in re.finditer(r"^\s*(\S+\.so[.\d]*)\s*(?:=>|\()", ldd_output, re.M):
+        name = os.path.basename(m.group(1))
+        if name not in seen:
+            seen.append(name)
+    return seen
+
+
+def runtime_libraries(libs: list[str]) -> list[str]:
+    return [l for l in libs if RUNTIME_SOS.match(l)]
+
+
+def check_libraries(exe: Path) -> list[str]:
+    out = subprocess.run(["ldd", str(exe)], capture_output=True, text=True, check=True).stdout
+    libs = needed_libraries(out)
+    print(f"{exe}: needs {', '.join(libs)}")
+    bad = runtime_libraries(libs)
+    if bad:
+        print(f"{exe}: needs a runtime that the player's machine may not have: {', '.join(bad)}", file=sys.stderr)
+    return bad
+
+
 def objdump() -> str:
     """llvm-objdump: the portable toolchain's, else the one on the PATH (Visual Studio ships none, but LLVM does)."""
-    exe = top.portable_paths()["clang"].parent / "llvm-objdump.exe"
+    exe = top.portable_paths()["cc"].parent / "llvm-objdump.exe"
     found = str(exe) if exe.exists() else top.which("llvm-objdump", "dumpbin")
     if not found:
-        raise top.TopError("no llvm-objdump: run `win_toolchain_check.py probe` to install the portable toolchain")
+        raise top.TopError("no llvm-objdump: run `toolchain_check.py probe` to install the portable toolchain")
     return found
 
 
@@ -88,16 +119,16 @@ def check_imports(exe: Path) -> list[str]:
     return bad
 
 
-def probe(system: bool) -> int:
+def probe(system: bool, sdl2: Path | None) -> int:
     if system:
-        tc = top.select_toolchain(bootstrap=False)
+        tc = top.select_toolchain()
         if tc.kind != "system":
-            raise top.TopError("--system needs cmake and a C++ compiler on this machine")
+            raise top.TopError("--system needs a cmake and a C++ compiler on this machine that build a test program")
     else:
         if not top.portable_ready():
             top.install_portable_toolchain()
         tc = top.portable_toolchain()
-    env = dict(os.environ, **tc.env)
+    env = top.child_env(tc.env)
     with tempfile.TemporaryDirectory() as tmp:
         src, build = Path(tmp) / "src", Path(tmp) / "build"
         src.mkdir()
@@ -107,31 +138,45 @@ def probe(system: bool) -> int:
             subprocess.run([str(c) for c in cmd], env=env, check=True)
         exe = top.find_built(build, "probe")
         # A bare PATH: only Windows' own folders, so no DLL of the toolchain can be found next to the system's.
-        bare = {"SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"), "PATH": os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")}
+        if top.WINDOWS:
+            bare = {"SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"), "PATH": os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")}
+        else:
+            bare = {"PATH": "/usr/bin:/bin"}
         r = subprocess.run([str(exe)], env=bare, capture_output=True, text=True)
         print(r.stdout.strip())
         if r.returncode != 0 or not r.stdout.startswith("probe 42 4"):
             print(f"the probe program failed with a bare PATH (exit {r.returncode}): {r.stderr}", file=sys.stderr)
             return 1
-        return 1 if check_imports(exe) else 0
+        # Linux: the portable toolchain's player needs only the C library; the machine's own g++ links the machine's libstdc++, which is fine here.
+        if top.WINDOWS and check_imports(exe) or not top.WINDOWS and not system and check_libraries(exe):
+            return 1
+        if sdl2:
+            os.environ["TOP_SDL2_DIR"] = str(sdl2)
+            top.check_sdl2(tc, Path(tmp))
+        return 0
 
 
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("probe").add_argument("--system", action="store_true")
+    s = sub.add_parser("probe")
+    s.add_argument("--system", action="store_true")
+    s.add_argument("--sdl2", type=Path)
     s = sub.add_parser("imports")
     s.add_argument("exe", nargs="+", type=Path)
     a = p.parse_args(argv)
-    if not top.WINDOWS:
-        print("win_toolchain_check.py: Windows only", file=sys.stderr)
+    if not top.bootstrap_supported():
+        print("toolchain_check.py: x86-64 Windows or Linux only", file=sys.stderr)
+        return 2
+    if a.cmd == "imports" and not top.WINDOWS:
+        print("toolchain_check.py: imports is for Windows executables", file=sys.stderr)
         return 2
     try:
         if a.cmd == "probe":
-            return probe(a.system)
+            return probe(a.system, a.sdl2)
         return 1 if any([check_imports(e) for e in a.exe]) else 0
     except top.TopError as e:
-        print(f"win_toolchain_check.py: {e}", file=sys.stderr)
+        print(f"toolchain_check.py: {e}", file=sys.stderr)
         return 1
 
 

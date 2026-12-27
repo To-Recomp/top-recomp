@@ -5,8 +5,8 @@ name: Release
 # The tests of ci.yml (Linux and Windows) run first: nothing is published if they fail.
 #
 # What an archive holds (scripts/package.sh): the code to prepare the game on the player's machine, the prebuilt
-# interpreter-only players (generic: no ROM was configured, so no game byte is inside), the engine sources the build needs
-# and the docs. Never a ROM, a disc, generated code or a save.
+# interpreter-only players (generic: no ROM was configured, so no game byte is inside), the engine sources the build needs,
+# the Python to run `top` (Windows and Linux) and, on Linux, a static SDL2 for the PlayStation and PSP players, and the docs. Never a ROM, a disc, generated code or a save.
 #
 # Release notes are generated from the Conventional Commits since the previous tag (convco changelog); the version is never
 # computed here: it is the tag (created from `convco version --bump`). workflow_dispatch is a dry run: it builds and uploads
@@ -30,6 +30,9 @@ concurrency:
 env:
   PYTHON_EMBED_VERSION: "3.12.10"
   PYTHON_EMBED_SHA256: "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+  # python-build-standalone (astral-sh): the Python of the Linux archive, so that a player needs none (glibc 2.17 and later).
+  PYTHON_STANDALONE_URL: "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+  PYTHON_STANDALONE_SHA256: "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"
 
 jobs:
   tests:
@@ -50,9 +53,15 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Linux build dependencies (libudev for gamepads, ALSA for audio)
+      # libudev and ALSA: the prebuilt SFC and GBA players. The rest: the headers SDL2 is built against (scripts/build-sdl2.sh); it
+      # loads those libraries at run time, so the players built on the player's machine need none of them.
+      - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev \
+            libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev \
+            libgbm-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libxxf86vm-dev
       - uses: actions/checkout@v7
         with:
           path: top/top-recomp
@@ -95,11 +104,20 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/python-embed.zip" "https://www.python.org/ftp/python/$PYTHON_EMBED_VERSION/python-$PYTHON_EMBED_VERSION-embed-amd64.zip"
           echo "$PYTHON_EMBED_SHA256  $RUNNER_TEMP/python-embed.zip" | sha256sum -c -
 
+      - name: SDL2 and Python for Linux players who have none
+        if: matrix.os == 'linux'
+        working-directory: top/top-recomp
+        run: |
+          scripts/build-sdl2.sh "$RUNNER_TEMP/sdl2"
+          curl -sSfL -o "$RUNNER_TEMP/python-standalone.tar.gz" "$PYTHON_STANDALONE_URL"
+          echo "$PYTHON_STANDALONE_SHA256  $RUNNER_TEMP/python-standalone.tar.gz" | sha256sum -c -
+
       - name: Package
         working-directory: top/top-recomp
         run: |
           embed=()
           [ "${{ matrix.os }}" = windows ] && embed=(--python-embed "$RUNNER_TEMP/python-embed.zip")
+          [ "${{ matrix.os }}" = linux ] && embed=(--python-standalone "$RUNNER_TEMP/python-standalone.tar.gz" --sdl2 "$RUNNER_TEMP/sdl2")
           scripts/package.sh "${{ matrix.os }}" "${{ steps.version.outputs.version }}" --out "$GITHUB_WORKSPACE/dist" \
             --players target/release --snes-core ../../snes-core --nds-core ../../nds-core --ps2recomp ../ps2recomp "${embed[@]}"
 
@@ -122,9 +140,19 @@ jobs:
           "$p/bin/top-sfc$exe" "$RUNNER_TEMP/s.sfc" --headless --frames 120 --stats
           "$p/bin/top-gba$exe" "$RUNNER_TEMP/s.gba" --headless --frames 120 --stats
           if [ "${{ matrix.os }}" = linux ]; then
-            "$p/scripts/top" --version
-            "$p/scripts/top" doctor --platform sfc
-            "$p/scripts/top" doctor --platform gba
+            # The archive brings its own Python (a leaked PYTHONHOME or LD_LIBRARY_PATH, as an AppImage launcher has, changes nothing)
+            # and its own SDL2 (the runner's /usr/bin/python3 is 3.10: scripts/top would refuse it, so the bundled one is what runs).
+            test -x "$p/runtime/python/bin/python3"
+            "$p/runtime/python/bin/python3" -c "import ssl, lzma, tarfile, urllib.request, sys; assert sys.version_info >= (3, 11)"
+            mkdir -p "$RUNNER_TEMP/leak"
+            run() { env -i HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin LD_LIBRARY_PATH="$RUNNER_TEMP/leak" PYTHONHOME="$RUNNER_TEMP/leak" PYTHONPATH="$RUNNER_TEMP/leak" "$p/scripts/top" "$@"; }
+            run --version
+            run doctor --platform sfc
+            run doctor --platform gba
+            run doctor --platform ps1
+            run doctor --platform psp
+            # The SDL2 of the archive links with the toolchain `top prepare` downloads and has every real driver.
+            TOP_CACHE="$RUNNER_TEMP/top-cache" "$p/runtime/python/bin/python3" "$p/tools/toolchain_check.py" probe --sdl2 "$p/sdl2"
           else
             test -x "$p/runtime/python/python.exe"
             "$p/runtime/python/python.exe" "$p/tools/top.py" --version
