@@ -98,6 +98,9 @@ if [ -n "$pystandalone" ]; then
     mkdir -p "$root/runtime"
     tar -xzf "$pystandalone" -C "$root/runtime"
     [ -x "$root/runtime/python/bin/python3" ] || { echo "$pystandalone does not hold python/bin/python3" >&2; exit 1; }
+    # Only the interpreter runs on the player's machine: drop headers, manuals, terminfo and the link-time name of libpython.
+    rm -rf "$root/runtime/python/include" "$root/runtime/python/share" "$root/runtime/python/lib/pkgconfig"
+    find "$root/runtime/python/lib" -maxdepth 1 -type l -name 'libpython*.so' -delete
 fi
 if [ -n "$sdl2" ]; then
     [ -f "$sdl2/lib/libSDL2.a" ] && [ -d "$sdl2/lib/cmake/SDL2" ] || { echo "$sdl2 is not the output of scripts/build-sdl2.sh" >&2; exit 1; }
@@ -124,7 +127,10 @@ with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(p, p.relative_to(stage).as_posix())
 PY
 else
-    tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -czf "$archive" "$name"
+    # The launcher refuses an archive with any link, symbolic or hard: store every link as a copy of its target.
+    tar --dereference --hard-dereference --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -czf "$archive" "$name"
+    links="$(tar -tvzf "$archive" | grep -c '^[lh]' || true)"
+    [ "$links" = 0 ] || { echo "package.sh: $links links left in $archive" >&2; exit 1; }
 fi
 (cd "$out" && sha256sum "$(basename "$archive")" > SHA256SUMS.new && cat SHA256SUMS.new >> SHA256SUMS && rm SHA256SUMS.new)
 echo "packaged: $archive"
