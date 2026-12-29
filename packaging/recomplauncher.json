@@ -292,7 +292,7 @@
     {
       "id": "emu_language",
       "label": "Game language",
-      "help": "The language of the game's own text. Game decides: the language the game picks itself. Takes effect at the next start.",
+      "help": "The language of the game's own text. Game decides: the language the game picks itself. Applied at once while you play.",
       "tab": "Game",
       "page": "language",
       "group": "Game language",
@@ -342,7 +342,7 @@
       "l10n": {
         "fr": {
           "label": "Langue du jeu",
-          "help": "La langue des textes du jeu lui-même. Le jeu décide : la langue que le jeu choisit seul. S'applique au prochain démarrage.",
+          "help": "La langue des textes du jeu lui-même. Le jeu décide : la langue que le jeu choisit seul. Appliqué tout de suite.",
           "group": "Langue du jeu",
           "choices": [
             "Le jeu décide",
