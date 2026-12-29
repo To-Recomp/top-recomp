@@ -220,6 +220,7 @@ struct TorecPlayer {
     int pending_state_op = 0;  // the overlay's Save / Load state, to be handed to the player at the next poll
     int logical_w = 0, logical_h = 0;
     int pending_state_slot = 1;
+    std::chrono::steady_clock::time_point reloaded_at = std::chrono::steady_clock::now();
     int ui_french() const;
     int state_slot() const;
     uint64_t generation = 0;
@@ -722,6 +723,11 @@ void torec_player_poll(TorecPlayer* p, TorecPoll* out) {
                 p->generation = ~0ull;
             }
         }
+    }
+    // The launcher or the player's user may edit settings.toml while the game runs: read it again once a second.
+    if (p->overlay && std::chrono::steady_clock::now() - p->reloaded_at >= std::chrono::seconds(1)) {
+        p->reloaded_at = std::chrono::steady_clock::now();
+        p->overlay->instance().reload();
     }
     if (p->overlay && p->overlay->instance().generation() != p->generation) p->apply_settings(false, 0, -1);
     if (p->overlay && p->overlay->quit_requested()) p->quit = true;
