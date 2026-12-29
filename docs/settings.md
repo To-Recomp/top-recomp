@@ -47,12 +47,12 @@ What a console cannot honour is not shown in the menu (the player tells the menu
 
 | Feature | Super Famicom | Game Boy Advance | PlayStation | PSP |
 | --- | --- | --- | --- | --- |
-| Speed 1x / 2x / 4x, fast-forward control (held: 4x) | yes | yes | ? | ? |
-| Pause while the menu is open | yes | yes | ? | ? |
-| Save states (four slots, `<data>/states/slot<N>.state`) | yes | yes | ? | ? |
-| Internal resolution 1x to 4x | the Mode 7 world map | the affine world map | ? | ? |
-| Wide picture (16:9) | the Mode 7 world map | the affine world map | ? | ? |
-| Game language | no | European game | ? | ? |
+| Speed 1x / 2x / 4x, fast-forward control (held: 4x) | yes | yes | yes | yes |
+| Pause while the menu is open | yes | yes | yes | yes |
+| Save states (four slots, `<data>/states/slot<N>.state`; PlayStation `ps1-slot<N>.state`, PSP `psp-slot<N>.state`) | yes | yes | yes | no (see below) |
+| Internal resolution 1x to 4x | the Mode 7 world map | the affine world map | every scene (the GPU is a software rasteriser) | every scene (the GE is a software rasteriser) |
+| Wide picture (16:9) | the Mode 7 world map | the affine world map | no | no |
+| Game language | no | European game | no | no |
 
 **Speed.** The held `fast_forward` control runs the game at 4x for as long as it is held (the menu closed); the setting `speed` is the speed all the time (the control still gives 4x). Sound follows the speed up to 2x (the queue and its resampling follow, so the pitch rises and nothing crackles or piles up); at 4x it is muted. `--speed X` of the players (tests) wins over the setting.
 
@@ -61,6 +61,8 @@ What a console cannot honour is not shown in the menu (the player tells the menu
 **Save states.** The overlay's Quick saves page has "Save state" and "Load state" for the slot of `state_slot`, with the date the slot was written; the controls `state_save` (F5) and `state_load` (F7) do the same with the menu closed, and a short line over the picture says how it went. A state is the whole machine: processor, every memory and device, the sound in flight and the backup memory. It never touches the game's own save file (`.srm`, `.sav`): saving a state writes only `<data>/states/`; loading one puts the state's backup memory in the running machine, and the save file changes only when the game next saves. A state made by another game or another version of the player is refused with a message, the machine untouched. States run on the recompiled code and on the interpreter alike and survive a restart of the player.
 
 **Picture quality.** The consoles' pictures are drawn by tile layers and sprites that hold nothing finer than their own pixels and nothing beyond their own edges, so a larger or wider picture only has something to show where the game draws a *scaled plane*: the Super Famicom's Mode 7 and the Game Boy Advance's affine background. In Tales of Phantasia that is the world map. There `resolution` samples the plane `N x N` times per pixel (the map's texels stay square pixels, the edges of the zoomed plane get finer) and `aspect = "wide"` shows the plane beyond the screen's left and right edges (398 columns on the Super Famicom, 284 on the Game Boy Advance, 16:9) with the sprites and the map overlay where the game puts them. Every other scene (towns, houses, caves, battles, menus) is the console's own picture, repeated `N` times and centred between black bars when wide: the game's tile maps are exactly one screen wide (checked on the field maps: a 256 x 256 plane scrolled with wrap-around on the Super Famicom), so nothing exists beside them without changing the game's own scrolling code, which is game-specific patching this project does not do.
+
+**PlayStation and PSP.** Fast-forward and pause stop the machine between two frames; the sound follows the speed (each output sample is the average of `speed` of the game's, so the pitch rises and the queue neither crackles nor piles up, also at 4x) and is silent while paused. The PlayStation's save state is the machine at a block entry of the program (registers, RAM, scratchpad, GPU, SPU, CD-ROM, MDEC, controller port, the BIOS variables): a state is loaded in the interpreter, which agrees with the generated code instruction for instruction, and the code it calls runs as generated code again (ps2recomp ADR 0012). It holds no memory card contents: loading never takes back a save the player made since. It is taken at the next safe moment (not inside a BIOS call), at most a few frames later; with the menu open the game runs on for those frames and pauses again. The internal resolution draws every primitive a second time into a copy of the picture with `N x N` the pixels (the PlayStation's VRAM copy, the PSP's copy of the shown frame buffer and its depth buffer); what the program reads and times is the 1x picture, so the game, its sound and its saves do not depend on the setting. A wide picture is not offered: Tales of Phantasia on the PlayStation draws a 2D tile map in a 256 or 320 pixel view and submits about one tile column beyond it, and the PSP's own picture is 16:9.
 
 ## Precedence and applying
 

@@ -94,6 +94,10 @@ Cost of the model, measured on FVE (Release, `-O3`): the generated code has 12 t
 - **Windows.** `top_psp.exe` (clang-cl, SDL2 static: the window was SDL2 then, SDL3 with OpenGL now) under wine: 1300 frames including the movie, picture hashes identical to Linux; the `.wav` differs in 53 of 1.9 million samples by 1 LSB (floating point in the ATRAC3plus decoder). In a wine virtual desktop the window shows the movie.
 - **A/V sync.** The sound is produced in the machine's virtual time, so it cannot drift against the picture; the movie's first sound is at frame 792, its picture starts changing at about 740. Only that coarse check was made. Not done: listening, a real controller or sound device.
 
+## Speed, pause, internal resolution (menu and controls: `docs/settings.md`)
+
+Checked in the real window, Full Voice Edition: the menu stops the frames (395 to 395 over three seconds), the settings 2 and 4 give 124 and 248 frames a second, Tab / a pad button bound to `fast_forward` 248, and the resolution chosen in the menu (3x) shows the battle and the opening movie at the larger size. Headless `--resolution N` (and `--shot-every`): 9000 frames of the route at 1x take 13 s, at 3x 27 s; the 3x pictures, scaled back, differ from the 1x ones by 0 to 3.7 levels on average; the hashes at the defaults equal those of the build before (9000 frames). Save states: not offered on the PSP yet.
+
 ## Narikiri Dungeon X (`psp-jp-ndx`)
 
 Different game, same engine route. Which images can run:
