@@ -26,12 +26,17 @@ namespace ov = torecomp::overlay;
 namespace {
 
 constexpr int kActionCount = 14;
-const char* const kActions[kActionCount] = {"up", "down", "left", "right", "south", "east", "west", "north", "l1", "r1", "l2", "r2", "start", "select"};
+// The controls of the emulation, after the console's own: held fast-forward, and the two state actions (one press each).
+constexpr int kBindCount = kActionCount + 3;
+constexpr int kFastForward = kActionCount, kStateSave = kActionCount + 1, kStateLoad = kActionCount + 2;
+const char* const kActions[kBindCount] = {"up", "down", "left", "right", "south", "east", "west", "north", "l1", "r1", "l2", "r2", "start", "select",
+                                          "fast_forward", "state_save", "state_load"};
 
 // What a key means when neither the file nor the manifest says (no manifest at all): the defaults of the manifest.
-const char* const kDefaultKeys[kActionCount] = {"Up", "Down", "Left", "Right", "Z", "X", "A", "S", "Q", "W", "E", "R", "Return", "Right Shift|Backspace"};
-const char* const kDefaultPad[kActionCount] = {"D-pad Up|Left Stick Up", "D-pad Down|Left Stick Down", "D-pad Left|Left Stick Left", "D-pad Right|Left Stick Right",
-                                               "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "Back"};
+const char* const kDefaultKeys[kBindCount] = {"Up", "Down", "Left", "Right", "Z", "X", "A", "S", "Q", "W", "E", "R", "Return", "Right Shift|Backspace",
+                                              "Tab", "F5", "F7"};
+const char* const kDefaultPad[kBindCount] = {"D-pad Up|Left Stick Up", "D-pad Down|Left Stick Down", "D-pad Left|Left Stick Left", "D-pad Right|Left Stick Right",
+                                             "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "Back", "", "", ""};
 
 constexpr int kStick = 16384;  // half the travel of a stick or a trigger
 
@@ -111,6 +116,8 @@ std::vector<std::string> binding_names(const std::string& toml) {
     std::vector<std::string> out;
     std::string cur;
     bool in = false;
+    // The manifest's defaults come as plain text ("Right Shift|Backspace"), the file's values as TOML strings.
+    if (toml.find('"') == std::string::npos) return binding_names('"' + toml + '"');
     for (size_t i = 0; i < toml.size(); ++i) {
         const char c = toml[i];
         if (!in) {
@@ -206,8 +213,15 @@ struct TorecPlayer {
     std::unique_ptr<Host> host;
 
     std::vector<SDL_Gamepad*> pads;
-    std::vector<SDL_Scancode> keys[kActionCount];
-    std::vector<PadInput> pad_inputs[kActionCount];
+    std::vector<SDL_Scancode> keys[kBindCount];
+    std::vector<PadInput> pad_inputs[kBindCount];
+    uint32_t caps = 0;
+    std::string data_dir;
+    int pending_state_op = 0;  // the overlay's Save / Load state, to be handed to the player at the next poll
+    int logical_w = 0, logical_h = 0;
+    int pending_state_slot = 1;
+    int ui_french() const;
+    int state_slot() const;
     uint64_t generation = 0;
 
     // The settings in force. `file_*` is what the file said at the last read (a command-line override stays until the file's value changes).
@@ -273,6 +287,43 @@ namespace {
 class Host final : public ov::Host {
 public:
     explicit Host(TorecPlayer& p) : p_(p) {}
+
+    bool supports(const std::string& capability) override {
+        namespace cap = ov::capability;
+        if (capability == cap::speed) return p_.caps & TOREC_CAP_SPEED;
+        if (capability == cap::pause) return p_.caps & TOREC_CAP_PAUSE;
+        if (capability == cap::states) return p_.caps & TOREC_CAP_STATES;
+        if (capability == cap::resolution) return p_.caps & TOREC_CAP_RESOLUTION;
+        if (capability == cap::widescreen) return p_.caps & TOREC_CAP_WIDESCREEN;
+        if (capability == cap::language) return p_.caps & TOREC_CAP_LANGUAGE;
+        return false;
+    }
+    // The player reads Overlay::paused() at every poll; nothing to do when the menu opens.
+    void set_paused(bool) override {}
+    // The player is not re-entered from inside the overlay's drawing: the action is handed over at the next poll and its outcome is
+    // told with torec_player_notify.
+    ov::StateResult save_state(int slot, const std::string&) override { return request(TOREC_STATE_SAVE, slot); }
+    ov::StateResult load_state(int slot, const std::string&) override { return request(TOREC_STATE_LOAD, slot); }
+    ov::StateSlot state_info(int slot, const std::string& language) override {
+        ov::StateSlot out;
+        std::error_code ec;
+        const std::filesystem::path path = std::filesystem::path(p_.data_dir) / "states" / ("slot" + std::to_string(slot) + ".state");
+        const auto ft = std::filesystem::last_write_time(path, ec);
+        if (ec) return out;
+        const auto sys = std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(ft - std::filesystem::file_time_type::clock::now());
+        const std::time_t t = std::chrono::system_clock::to_time_t(sys);
+        std::tm tm{};
+#ifdef _WIN32
+        localtime_s(&tm, &t);
+#else
+        localtime_r(&t, &tm);
+#endif
+        char text[64];
+        std::strftime(text, sizeof text, language == "fr" ? "%d/%m/%Y %H:%M" : "%b %d %Y, %I:%M %p", &tm);
+        out.used = true;
+        out.when = text;
+        return out;
+    }
 
     std::vector<std::string> list(const std::string& name) override {
         std::vector<std::string> out;
@@ -341,6 +392,11 @@ public:
     }
 
 private:
+    ov::StateResult request(int op, int slot) {
+        p_.pending_state_op = op;
+        p_.pending_state_slot = slot;
+        return {true, {}};
+    }
     TorecPlayer& p_;
     bool capture_ = false, capture_pad_ = false, toggle_ = false, quit_ = false, suspended_ = false;
     std::string captured_;
@@ -370,7 +426,7 @@ void TorecPlayer::close_pad(SDL_JoystickID id) {
 // The bindings of [keys] and [pad]: the file, else the manifest's defaults (Instance::raw), else the built-in ones. A name that means
 // nothing is skipped (the overlay refuses what the manifest cannot hold; a hand-written file may say anything).
 void TorecPlayer::load_bindings() {
-    for (int a = 0; a < kActionCount; ++a) {
+    for (int a = 0; a < kBindCount; ++a) {
         keys[a].clear();
         pad_inputs[a].clear();
         std::string k = raw((std::string("keys/") + kActions[a]).c_str());
@@ -391,10 +447,17 @@ void TorecPlayer::load_bindings() {
     }
 }
 
+int TorecPlayer::ui_french() const { return unquote(raw("overlay/language")) == "fr"; }
+
+int TorecPlayer::state_slot() const {
+    const std::string v = raw("emulation/state_slot");
+    return std::clamp(v.empty() ? 1 : std::atoi(v.c_str()), 1, 4);
+}
+
 uint32_t TorecPlayer::actions() const {
     uint32_t mask = 0;
     const bool* kb = SDL_GetKeyboardState(nullptr);
-    for (int a = 0; a < kActionCount; ++a) {
+    for (int a = 0; a < kBindCount; ++a) {
         bool down = false;
         for (SDL_Scancode sc : keys[a]) down = down || kb[sc];
         for (size_t i = 0; i < pad_inputs[a].size() && !down; ++i) {
@@ -550,8 +613,8 @@ TorecPlayer* torec_player_open(const TorecPlayerConfig* config, char* error, siz
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) std::fprintf(stderr, "[player] no sound: %s\n", SDL_GetError());
-    p->native_w = config->width;
-    p->native_h = config->height;
+    p->native_w = p->logical_w = config->width;
+    p->native_h = p->logical_h = config->height;
     // Hidden until the settings are known, so that the window opens once, at its size and mode.
     p->window = SDL_CreateWindow(config->title ? config->title : "player", config->width * 3, config->height * 3,
                                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
@@ -578,6 +641,9 @@ TorecPlayer* torec_player_open(const TorecPlayerConfig* config, char* error, siz
             SDL_free(ids);
         }
     }
+    p->caps = config->caps;
+    p->data_dir = config->data_dir ? config->data_dir : "";
+    if (p->data_dir.empty()) p->caps &= ~uint32_t(TOREC_CAP_STATES);
     p->host = std::make_unique<Host>(*p);
     const char* manifest = config->manifest && *config->manifest ? config->manifest : nullptr;
     if (manifest) {
@@ -635,6 +701,19 @@ void torec_player_poll(TorecPlayer* p, TorecPoll* out) {
         p->host->on_event(e);
         if (p->overlay && p->overlay->process_event(e)) continue;
         p->host->capture_event(e);
+        // The state controls act once per press, on the press event (not on the keyboard state, which an event-less release can bounce).
+        if (!p->overlay || !p->overlay->visible()) {
+            for (int bind : {kStateSave, kStateLoad}) {
+                bool hit = false;
+                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) hit = std::find(p->keys[bind].begin(), p->keys[bind].end(), e.key.scancode) != p->keys[bind].end();
+                if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                    for (const PadInput& in : p->pad_inputs[bind]) hit = hit || (!in.axis && in.id == e.gbutton.button);
+                if (hit && !p->pending_state_op) {
+                    p->pending_state_op = bind == kStateSave ? TOREC_STATE_SAVE : TOREC_STATE_LOAD;
+                    p->pending_state_slot = p->state_slot();
+                }
+            }
+        }
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             const bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
             if (e.key.scancode == SDL_SCANCODE_F11 || (alt && (e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER))) {
@@ -651,12 +730,45 @@ void torec_player_poll(TorecPlayer* p, TorecPoll* out) {
     out->quit = p->quit || p->host->quit_requested();
     out->volume = p->volume;
     out->audio_generation = p->audio_generation;
-    out->fast = !open && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB];
-    out->actions = open || p->host->suspended() ? 0 : p->actions();
+    const uint32_t binds = open || p->host->suspended() ? 0 : p->actions();
+    out->actions = binds & ((1u << kActionCount) - 1);
+    out->fast = (p->caps & TOREC_CAP_SPEED) && (binds >> kFastForward & 1);
+    out->paused = (p->caps & TOREC_CAP_PAUSE) && p->overlay && p->overlay->paused();
+    const std::string speed = p->raw("emulation/speed");
+    const int sp = speed.empty() ? 1 : std::atoi(speed.c_str());
+    out->speed = (p->caps & TOREC_CAP_SPEED) ? (sp == 2 || sp == 4 ? sp : 1) : 1;
+    const std::string res = p->raw("video/resolution");
+    out->resolution = (p->caps & TOREC_CAP_RESOLUTION) ? std::clamp(res.empty() ? 1 : std::atoi(res.c_str()), 1, 4) : 1;
+    out->wide = (p->caps & TOREC_CAP_WIDESCREEN) && unquote(p->raw("video/aspect")) == "wide";
+    out->state_slot = p->state_slot();
+    out->state_op = TOREC_STATE_NONE;
+    if (p->caps & TOREC_CAP_STATES) {
+        if (p->pending_state_op) {
+            out->state_op = p->pending_state_op;
+            out->state_slot = p->pending_state_slot;
+        }
+    }
+    p->pending_state_op = 0;
+    out->ui_french = p->ui_french();
+    std::memset(out->language, 0, sizeof out->language);
+    if (p->caps & TOREC_CAP_LANGUAGE) std::snprintf(out->language, sizeof out->language, "%s", unquote(p->raw("game/language")).c_str());
 }
 
-void torec_player_present(TorecPlayer* p, const uint32_t* pixels, int32_t w, int32_t h) {
+void torec_player_notify(TorecPlayer* p, const char* message, int32_t error) {
+    if (!message || !*message) return;
+    std::fprintf(stderr, "[player] %s%s\n", error ? "error: " : "", message);
+    if (p->overlay) p->overlay->notify(message, error != 0);
+}
+
+void torec_player_present(TorecPlayer* p, const uint32_t* pixels, int32_t w, int32_t h, int32_t logical_w, int32_t logical_h) {
     if (w <= 0 || h <= 0 || !pixels) return;
+    if (logical_w <= 0 || logical_h <= 0) logical_w = w, logical_h = h;
+    if (logical_w != p->logical_w || logical_h != p->logical_h) {
+        // The picture's shape changed (the wide aspect was switched): the window follows, as when the scale changes.
+        p->logical_w = p->native_w = logical_w;
+        p->logical_h = p->native_h = logical_h;
+        if (!p->fullscreen) SDL_SetWindowSize(p->window, logical_w * p->scale, logical_h * p->scale);
+    }
     p->drive();
     const Gl& gl = p->gl;
     if (w != p->tex_w || h != p->tex_h) p->create_texture(w, h);
@@ -672,13 +784,13 @@ void torec_player_present(TorecPlayer* p, const uint32_t* pixels, int32_t w, int
     // Nearest: the largest whole multiple that fits (the pixels stay square and sharp); linear: the largest size of the same shape.
     int dw, dh;
     if (!p->linear) {
-        const int k = std::max(1, std::min(ww / w, wh / h));
-        dw = w * k;
-        dh = h * k;
+        const int k = std::max(1, std::min(ww / logical_w, wh / logical_h));
+        dw = logical_w * k;
+        dh = logical_h * k;
     } else {
-        const double k = std::min(double(ww) / w, double(wh) / h);
-        dw = std::max(1, int(w * k));
-        dh = std::max(1, int(h * k));
+        const double k = std::min(double(ww) / logical_w, double(wh) / logical_h);
+        dw = std::max(1, int(logical_w * k));
+        dh = std::max(1, int(logical_h * k));
     }
     const int x0 = (ww - dw) / 2, y0 = (wh - dh) / 2;
     gl.bind_framebuffer(GL_READ_FRAMEBUFFER, p->fbo);

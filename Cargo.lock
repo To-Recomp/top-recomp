@@ -610,11 +610,15 @@ dependencies = [
  "gba-apu",
  "gba-ppu",
  "nds",
+ "nds-state",
 ]
 
 [[package]]
 name = "gba-apu"
 version = "0.1.0"
+dependencies = [
+ "nds-state",
+]
 
 [[package]]
 name = "gba-frontend"
@@ -631,6 +635,9 @@ dependencies = [
 [[package]]
 name = "gba-ppu"
 version = "0.1.0"
+dependencies = [
+ "nds-state",
+]
 
 [[package]]
 name = "gethostname"
@@ -1011,6 +1018,7 @@ name = "nds"
 version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
+ "nds-state",
 ]
 
 [[package]]
@@ -1033,6 +1041,10 @@ version = "0.1.0"
 dependencies = [
  "nds",
 ]
+
+[[package]]
+name = "nds-state"
+version = "0.1.0"
 
 [[package]]
 name = "nix"
