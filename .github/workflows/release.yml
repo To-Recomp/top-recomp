@@ -148,7 +148,7 @@ jobs:
           p="$(echo "$RUNNER_TEMP"/unpacked/*)"
           ls "$p" "$p/bin" "$p/engine" "$p/playerlib"
           # The window library of the archive loads and speaks the version of the interface the players want.
-          python -c "import ctypes,sys,glob; l=ctypes.CDLL(glob.glob(sys.argv[1]+'/playerlib/*torec_player.*')[0]); l.torec_player_abi.restype=ctypes.c_uint32; assert l.torec_player_abi()==2" "$p"
+          python -c "import ctypes,sys,glob; l=ctypes.CDLL(glob.glob(sys.argv[1]+'/playerlib/*torec_player.*')[0]); l.torec_player_abi.restype=ctypes.c_uint32; assert l.torec_player_abi()==3" "$p"
           cat "$p/engine/REVISIONS"
           # What the PlayStation and PSP build needs besides ps2recomp: the overlay and the libraries it builds with, the SDL3 (static build, or sources).
           test -f "$p/engine/overlay/src/ui/CMakeLists.txt" -a -f "$p/engine/imgui/imgui.cpp" -a -f "$p/engine/nlohmann_json/CMakeLists.txt"
