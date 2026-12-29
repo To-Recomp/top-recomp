@@ -61,6 +61,464 @@
   ],
   "settings": [
     {
+      "id": "emu_speed",
+      "label": "Speed",
+      "help": "The speed the game runs at all the time. Holding the Fast-forward control runs it at 4x for as long as it is held.",
+      "tab": "Display",
+      "page": "speed",
+      "group": "Speed",
+      "requires": "speed",
+      "control": "segmented",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "emulation/speed": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "emulation/speed": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "emulation/speed": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "emulation/speed": "1"
+      },
+      "l10n": {
+        "fr": {
+          "label": "Vitesse",
+          "help": "La vitesse du jeu en permanence. Maintenir la commande d'avance rapide le fait tourner en 4x tant qu'elle est tenue.",
+          "group": "Vitesse",
+          "choices": [
+            "1x",
+            "2x",
+            "4x"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_pause",
+      "label": "Pause while the menu is open",
+      "help": "The game and its sound stand still while this menu is open. Off: the game keeps running behind it.",
+      "tab": "Display",
+      "page": "speed",
+      "group": "Speed",
+      "requires": "pause",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "emulation/pause_in_menu": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "emulation/pause_in_menu": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "emulation/pause_in_menu": "true"
+      },
+      "l10n": {
+        "fr": {
+          "label": "Pause quand le menu est ouvert",
+          "help": "Le jeu et son son sont figés tant que ce menu est ouvert. Désactivé : le jeu continue derrière le menu.",
+          "group": "Vitesse",
+          "choices": [
+            "Désactivé",
+            "Activé"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_resolution",
+      "label": "Internal resolution",
+      "help": "The game is drawn at 2x to 4x its own size before it is shown: finer edges on 3D, for a heavier load. Applies at the next frame.",
+      "tab": "Graphics",
+      "page": "video",
+      "group": "Quality",
+      "requires": "resolution",
+      "control": "segmented",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "video/resolution": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "video/resolution": "2"
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "video/resolution": "3"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "video/resolution": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "video/resolution": "1"
+      },
+      "l10n": {
+        "fr": {
+          "label": "Résolution interne",
+          "help": "Le jeu est dessiné de 2 à 4 fois sa taille d'origine avant d'être affiché : bords plus fins en 3D, pour une charge plus lourde. Appliqué à l'image suivante.",
+          "group": "Qualité d'image",
+          "choices": [
+            "1x",
+            "2x",
+            "3x",
+            "4x"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_aspect",
+      "label": "Picture format",
+      "help": "Original keeps the console's own proportions. Wide shows more of the scene at the sides on a 16:9 window; some effects may stop at the old edge.",
+      "tab": "Display",
+      "page": "video",
+      "group": "Display",
+      "requires": "widescreen",
+      "control": "segmented",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "video/aspect": "\"original\""
+          }
+        },
+        {
+          "label": "Wide",
+          "set": {
+            "video/aspect": "\"wide\""
+          },
+          "warning": "Experimental: some screens are not made for a wider picture."
+        }
+      ],
+      "defaults": {
+        "video/aspect": "\"original\""
+      },
+      "l10n": {
+        "fr": {
+          "label": "Format de l'image",
+          "help": "Original garde les proportions de la console. Large montre plus de décor sur les côtés dans une fenêtre 16:9 ; certains effets peuvent s'arrêter à l'ancien bord.",
+          "group": "Affichage",
+          "choices": [
+            "Original",
+            "Large"
+          ],
+          "warnings": [
+            "",
+            "Expérimental : certains écrans ne sont pas faits pour une image plus large."
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_state_slot",
+      "label": "Save state slot",
+      "help": "The slot the Save state and Load state actions and controls use. A state is a snapshot of the whole game; the game's own save is never touched.",
+      "tab": "Saves",
+      "page": "quick-saves",
+      "group": "Slot",
+      "requires": "states",
+      "control": "segmented",
+      "choices": [
+        {
+          "label": "1",
+          "set": {
+            "emulation/state_slot": "1"
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "emulation/state_slot": "2"
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "emulation/state_slot": "3"
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "emulation/state_slot": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "emulation/state_slot": "1"
+      },
+      "l10n": {
+        "fr": {
+          "label": "Emplacement d'état",
+          "help": "L'emplacement utilisé par les actions et commandes Sauvegarder l'état et Charger l'état. Un état est un instantané du jeu entier ; la sauvegarde du jeu n'est jamais touchée.",
+          "group": "Emplacement",
+          "choices": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_language",
+      "label": "Game language",
+      "help": "The language of the game's own text. Game decides: the language the game picks itself. Takes effect at the next start.",
+      "tab": "Game",
+      "page": "language",
+      "group": "Game language",
+      "requires": "language",
+      "control": "dropdown",
+      "choices": [
+        {
+          "label": "Game decides",
+          "set": {
+            "game/language": "\"\""
+          }
+        },
+        {
+          "label": "English",
+          "set": {
+            "game/language": "\"en\""
+          }
+        },
+        {
+          "label": "Deutsch",
+          "set": {
+            "game/language": "\"de\""
+          }
+        },
+        {
+          "label": "Français",
+          "set": {
+            "game/language": "\"fr\""
+          }
+        },
+        {
+          "label": "Italiano",
+          "set": {
+            "game/language": "\"it\""
+          }
+        },
+        {
+          "label": "Español",
+          "set": {
+            "game/language": "\"es\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/language": "\"\""
+      },
+      "l10n": {
+        "fr": {
+          "label": "Langue du jeu",
+          "help": "La langue des textes du jeu lui-même. Le jeu décide : la langue que le jeu choisit seul. S'applique au prochain démarrage.",
+          "group": "Langue du jeu",
+          "choices": [
+            "Le jeu décide",
+            "English",
+            "Deutsch",
+            "Français",
+            "Italiano",
+            "Español"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_speed_keys",
+      "label": "Keyboard",
+      "help": "Up to two inputs per control.",
+      "tab": "Controls",
+      "page": "controls",
+      "group": "Shortcuts",
+      "requires": "speed",
+      "icon": "keyboard",
+      "defaults": {
+        "keys/fast_forward": "Tab"
+      },
+      "bindings": {
+        "separator": "|",
+        "max": 2,
+        "actions": [
+          {
+            "label": "Fast-forward (hold)",
+            "key": "keys/fast_forward"
+          }
+        ],
+        "names": {
+          "Shift": "Left Shift",
+          "Ctrl": "Left Ctrl",
+          "Alt": "Left Alt",
+          "Page Up": "PageUp",
+          "Page Down": "PageDown",
+          "Caps Lock": "CapsLock"
+        }
+      },
+      "l10n": {
+        "fr": {
+          "label": "Clavier",
+          "help": "Jusqu'à deux entrées par commande.",
+          "group": "Raccourcis",
+          "actions": [
+            "Avance rapide (maintenir)"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_speed_pad",
+      "label": "Gamepad",
+      "help": "Up to two inputs per control.",
+      "tab": "Controls",
+      "page": "controls",
+      "group": "Shortcuts",
+      "requires": "speed",
+      "icon": "gamepad",
+      "defaults": {
+        "pad/fast_forward": ""
+      },
+      "bindings": {
+        "separator": "|",
+        "max": 2,
+        "actions": [
+          {
+            "label": "Fast-forward (hold)",
+            "key": "pad/fast_forward",
+            "pad": true
+          }
+        ]
+      },
+      "l10n": {
+        "fr": {
+          "label": "Manette",
+          "help": "Jusqu'à deux entrées par commande.",
+          "group": "Raccourcis",
+          "actions": [
+            "Avance rapide (maintenir)"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_states_keys",
+      "label": "Keyboard",
+      "help": "Up to two inputs per control.",
+      "tab": "Controls",
+      "page": "controls",
+      "group": "Shortcuts",
+      "requires": "states",
+      "icon": "keyboard",
+      "defaults": {
+        "keys/state_save": "F5",
+        "keys/state_load": "F7"
+      },
+      "bindings": {
+        "separator": "|",
+        "max": 2,
+        "actions": [
+          {
+            "label": "Save state",
+            "key": "keys/state_save"
+          },
+          {
+            "label": "Load state",
+            "key": "keys/state_load"
+          }
+        ],
+        "names": {
+          "Shift": "Left Shift",
+          "Ctrl": "Left Ctrl",
+          "Alt": "Left Alt",
+          "Page Up": "PageUp",
+          "Page Down": "PageDown",
+          "Caps Lock": "CapsLock"
+        }
+      },
+      "l10n": {
+        "fr": {
+          "label": "Clavier",
+          "help": "Jusqu'à deux entrées par commande.",
+          "group": "Raccourcis",
+          "actions": [
+            "Sauvegarder l'état",
+            "Charger l'état"
+          ]
+        }
+      }
+    },
+    {
+      "id": "emu_states_pad",
+      "label": "Gamepad",
+      "help": "Up to two inputs per control.",
+      "tab": "Controls",
+      "page": "controls",
+      "group": "Shortcuts",
+      "requires": "states",
+      "icon": "gamepad",
+      "defaults": {
+        "pad/state_save": "",
+        "pad/state_load": ""
+      },
+      "bindings": {
+        "separator": "|",
+        "max": 2,
+        "actions": [
+          {
+            "label": "Save state",
+            "key": "pad/state_save",
+            "pad": true
+          },
+          {
+            "label": "Load state",
+            "key": "pad/state_load",
+            "pad": true
+          }
+        ]
+      },
+      "l10n": {
+        "fr": {
+          "label": "Manette",
+          "help": "Jusqu'à deux entrées par commande.",
+          "group": "Raccourcis",
+          "actions": [
+            "Sauvegarder l'état",
+            "Charger l'état"
+          ]
+        }
+      }
+    },
+    {
       "id": "fullscreen",
       "label": "Full screen",
       "help": "Fills the whole screen; off keeps a window. F11 and the in-game menu (F1, or the pad's Guide button) change the same setting.",
